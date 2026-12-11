@@ -59,10 +59,11 @@ class Store:
             return self.db.execute("INSERT INTO categories(name,color) VALUES (?,?)",
                                    (name, color)).lastrowid
 
-    def notes(self):
+    def notes(self, category_id=None):
         return self.db.execute("""SELECT notes.*, categories.name AS category, categories.color
             FROM notes JOIN categories ON category_id=categories.id
-            ORDER BY updated_at DESC, notes.id DESC""").fetchall()
+            WHERE (? IS NULL OR category_id=?)
+            ORDER BY updated_at DESC, notes.id DESC""", (category_id, category_id)).fetchall()
 
     def save(self, note_id, revision, title, body, category_id):
         with self.db:

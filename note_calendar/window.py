@@ -1,12 +1,12 @@
-"""메모 목록, 편집기, 달력 사이의 이동과 실행 중인 초안을 관리한다."""
+"""메모 목록과 편집기, 달력 사이의 이동 및 SQLite 자동 저장을 관리한다."""
 
 import sqlite3
 from pathlib import Path
 
-from PySide6.QtCore import QLocale, QSize, Qt, QTimer
-from PySide6.QtGui import QGuiApplication
+from PySide6.QtCore import QLocale, QSize, Qt, QTimer, QSignalBlocker
+from PySide6.QtGui import QColor, QGuiApplication, QIcon, QPixmap
 from PySide6.QtWidgets import (
-    QAbstractItemView, QButtonGroup, QCalendarWidget, QFrame, QHBoxLayout,
+    QAbstractItemView, QButtonGroup, QCalendarWidget, QColorDialog, QComboBox, QInputDialog, QFrame, QHBoxLayout,
     QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMessageBox, QPlainTextEdit,
     QPushButton, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget,
 )
@@ -56,9 +56,13 @@ def note_card(draft: sqlite3.Row) -> QWidget:
     layout = QVBoxLayout(card)
     layout.setContentsMargins(20, 9, 20, 9)
     layout.setSpacing(2)
-    category = label(f"●  {draft['category']}", "CategoryLabel")
-    category.setStyleSheet(f"color: {draft['color']};")
-    layout.addWidget(category)
+    category_row = QHBoxLayout()
+    dot = QFrame()
+    dot.setFixedSize(12, 12)
+    dot.setStyleSheet(f"background-color: {draft['color']}; border: 1px solid #777; border-radius: 6px;")
+    category_row.addWidget(dot)
+    category_row.addWidget(CardLine(draft["category"], "CategoryLabel"), 1)
+    layout.addLayout(category_row)
     layout.addWidget(CardLine(draft["title"].strip() or "제목 없는 메모", "CardTitle"))
     preview = " ".join(draft["body"].split()) or "본문 없음"
     layout.addWidget(CardLine(preview, "CardPreview"))
@@ -141,6 +145,10 @@ class MainWindow(QMainWindow):
         new_note.clicked.connect(lambda: self.open_editor(None))
         header.addWidget(new_note)
         layout.addLayout(header)
+        self.filter_combo = QComboBox()
+        self.filter_combo.setAccessibleName("목록 카테고리 필터")
+        self.filter_combo.currentIndexChanged.connect(self.show_library)
+        layout.addWidget(self.filter_combo)
         self.note_list = QListWidget()
         self.note_list.setObjectName("noteList")
         self.note_list.setProperty("role", "NoteList")
@@ -160,12 +168,21 @@ class MainWindow(QMainWindow):
         back.clicked.connect(self.show_library)
         header.addWidget(back)
         header.addStretch()
-        self.editor_category = label("", "CategoryLabel")
-        header.addWidget(self.editor_category)
         self.delete_button = button("삭제", "deleteNote", "SecondaryButton")
         self.delete_button.clicked.connect(self.delete_note)
         header.addWidget(self.delete_button)
         layout.addLayout(header)
+        categories = QHBoxLayout()
+        categories.addWidget(label("카테고리", "Muted"))
+        self.category_combo = QComboBox()
+        self.category_combo.setAccessibleName("메모 카테고리")
+        self.category_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.category_combo.currentIndexChanged.connect(self.changed)
+        categories.addWidget(self.category_combo, 1)
+        add_category = button("+ 카테고리", "addCategory", "SecondaryButton")
+        add_category.clicked.connect(self.create_category)
+        categories.addWidget(add_category)
+        layout.addLayout(categories)
         self.title_input = QLineEdit()
         self.title_input.setObjectName("editorTitle")
         self.title_input.setProperty("role", "EditorTitle")
@@ -196,13 +213,50 @@ class MainWindow(QMainWindow):
         if self.pages.currentWidget() is self.library:
             self.open_editor(self.drafts[self.note_list.row(item)])
 
+    def load_categories(self, combo, selected, *, include_all=False):
+        entries = self.store.categories()
+        with QSignalBlocker(combo):
+            combo.clear()
+            if include_all:
+                combo.addItem("전체 카테고리", None)
+            for category in entries:
+                swatch = QPixmap(14, 14)
+                swatch.fill(QColor(category["color"]))
+                combo.addItem(QIcon(swatch), category["name"], category["id"])
+            combo.setCurrentIndex(max(0, combo.findData(selected)))
+
+    def create_category(self):
+        name, accepted = QInputDialog.getText(self, "카테고리 생성", "카테고리 이름")
+        if not accepted:
+            return
+        if not name.strip():
+            QMessageBox.warning(self, "카테고리 생성", "이름을 입력해 주세요.")
+            return
+        color = QColorDialog.getColor(QColor("#17675c"), self, "카테고리 색상")
+        if not color.isValid():
+            return
+        try:
+            category_id = self.store.add_category(name, color.name())
+            self.load_categories(self.category_combo, category_id)
+        except sqlite3.IntegrityError:
+            QMessageBox.warning(self, "카테고리 생성", "같은 이름의 카테고리가 있습니다.")
+            return
+        except sqlite3.Error as error:
+            QMessageBox.warning(self, "카테고리 생성", str(error))
+            return
+        self.changed()
+
     def open_editor(self, note):
         self.note_id = note["id"] if note else None
         self.revision = note["revision"] if note else None
-        self.category_id = note["category_id"] if note else self.store.categories()[0]["id"]
+        category_id = note["category_id"] if note else self.filter_combo.currentData()
+        try:
+            self.load_categories(self.category_combo, category_id)
+        except sqlite3.Error as error:
+            self.status.setText(f"카테고리 열기 실패 · {error}")
+            return
         self.title_input.setText(note["title"] if note else "")
         self.body_input.setPlainText(note["body"] if note else "")
-        self.editor_category.setText(note["category"] if note else "미분류")
         self.delete_button.setEnabled(note is not None)
         self.pages.setCurrentWidget(self.editor)
         self.title_input.setFocus()
@@ -225,7 +279,7 @@ class MainWindow(QMainWindow):
             return True
         try:
             self.note_id, self.revision = self.store.save(
-                self.note_id, self.revision, title, body, self.category_id)
+                self.note_id, self.revision, title, body, self.category_combo.currentData())
         except sqlite3.Error as error:
             self.status.setText(f"저장 실패 · {error}")
             return False
@@ -261,7 +315,9 @@ class MainWindow(QMainWindow):
         if not self.flush_editor():
             return
         try:
-            self.drafts = self.store.notes()
+            category_id = self.filter_combo.currentData()
+            self.load_categories(self.filter_combo, category_id, include_all=True)
+            self.drafts = self.store.notes(self.filter_combo.currentData())
         except sqlite3.Error as error:
             self.status.setText(f"목록 열기 실패 · {error}")
             return
