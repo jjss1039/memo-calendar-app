@@ -69,6 +69,46 @@ class OrganizerTests(unittest.TestCase):
         self.assertEqual(self.win.body_input.toPlainText(), "추가\n" + original)
         self.assertEqual(self.win.body_input.fold_ranges(), [(2, 4, True)])
 
+    def test_remove_closed_and_open_folds_from_marker_menu(self):
+        self.win.open_editor(None)
+        body = self.win.body_input
+        original = "바깥 제목\n안쪽 제목\n안쪽 본문\n바깥 끝\n다음 문단"
+        body.set_note(original, [(0, 3, True), (1, 2, True)])
+
+        def remove_first():
+            marker = body.regions[0].button
+            point = marker.rect().center()
+            def select_remove():
+                menu = self.app.activePopupWidget()
+                for action in menu.actions():
+                    if action.text() == "접기 해제":
+                        menu.setActiveAction(action)
+                        QTest.keyClick(menu, Qt.Key_Return)
+                        return
+                menu.close()
+            QTimer.singleShot(0, select_remove)
+            QApplication.sendEvent(marker, QContextMenuEvent(
+                QContextMenuEvent.Mouse, point, marker.mapToGlobal(point)))
+
+        remove_first()
+        self.assertEqual(body.fold_ranges(), [(1, 2, True)])
+        doc = body.document()
+        self.assertEqual([doc.findBlockByNumber(i).isVisible() for i in range(5)],
+                         [True, True, False, True, True])
+        QTest.mouseClick(body.regions[0].button, Qt.LeftButton)
+        remove_first()
+        self.assertEqual(body.fold_ranges(), [])
+        # Removing the last *closed* range must also restore hidden lines.
+        body.set_note(original, [(1, 2, True)])
+        self.win.flush_editor()
+        remove_first()
+        self.assertTrue(all(doc.findBlockByNumber(i).isVisible() for i in range(5)))
+        self.stop()
+        self.start()
+        self.win.open_recent(0)
+        self.assertEqual(self.win.body_input.toPlainText(), original)
+        self.assertEqual(self.win.body_input.fold_ranges(), [])
+
     def test_recent_four_close_and_reopen(self):
         w = self.win
         for number in range(5):

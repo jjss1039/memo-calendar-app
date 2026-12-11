@@ -62,6 +62,15 @@ class MemoBody(QPlainTextEdit):
                       bool(closed), button)
         self.regions.append(region)
         button.clicked.connect(lambda: self.toggle(region))
+        button.setContextMenuPolicy(Qt.ActionsContextMenu)
+        button.addAction("접기 해제").triggered.connect(lambda: self.remove_fold(region))
+
+    def remove_fold(self, region):
+        self.regions.remove(region)
+        region.button.hide()
+        region.button.deleteLater()
+        self.layout_folds(force=True)
+        self.folds_changed.emit()
 
     def toggle(self, region):
         region.closed = not region.closed
@@ -112,8 +121,8 @@ class MemoBody(QPlainTextEdit):
     def fold_ranges(self):
         return [(r.first.blockNumber(), r.last.blockNumber(), r.closed) for r in self.regions]
 
-    def layout_folds(self):
-        if not self.regions:
+    def layout_folds(self, *, force=False):
+        if not self.regions and not force:
             return
         hidden = set()
         starts = set()
@@ -129,7 +138,7 @@ class MemoBody(QPlainTextEdit):
                 hidden.update(range(first + 1, last + 1))
             region.button.setText("V" if region.closed else "〉")
             region.button.setAccessibleName("단락 펼치기" if region.closed else "단락 접기")
-            region.button.setToolTip(region.button.accessibleName())
+            region.button.setToolTip(f"{region.button.accessibleName()} · 우클릭으로 접기 해제")
         doc = self.document()
         block = doc.begin()
         while block.isValid():
