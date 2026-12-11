@@ -1,4 +1,4 @@
-"""메모 목록에서 폴더 목록으로 전달하는 앱 내부 드래그."""
+"""같은 격자에서 메모를 폴더 또는 상위 위치로 옮긴다."""
 
 from PySide6.QtCore import QMimeData, Qt, Signal
 from PySide6.QtGui import QColor, QDrag, QIcon, QPainter, QPainterPath, QPen, QPixmap
@@ -8,31 +8,22 @@ from PySide6.QtWidgets import QListWidget
 class NoteList(QListWidget):
     mime_type = "application/x-notecalendar-note-id"
 
+    kind_role = Qt.UserRole + 1
+    move_requested = Signal(int, object)
+
     def startDrag(self, supported_actions):
         item = self.currentItem()
-        if item is None:
+        if item is None or item.data(self.kind_role) != "note":
             return
         mime = QMimeData()
-        mime.setData(self.mime_type, str(item.data(Qt.UserRole)).encode("ascii"))
+        mime.setData(self.mime_type, str(item.data(Qt.UserRole)["id"]).encode("ascii"))
         drag = QDrag(self)
         drag.setMimeData(mime)
         drag.exec(Qt.MoveAction)
 
-
-class FolderList(QListWidget):
-    move_requested = Signal(int, object)
-
-    def __init__(self, source):
-        super().__init__()
-        self.source = source
-        self.setObjectName("FolderList")
-        self.folder_icon = self.make_icon()
-        self.setAcceptDrops(True)
-        self.setAccessibleName("폴더 목록")
-
     @staticmethod
-    def make_icon():
-        pixmap = QPixmap(44, 44)
+    def folder_icon():
+        pixmap = QPixmap(160, 160)
         pixmap.setDevicePixelRatio(2)
         pixmap.fill(Qt.transparent)
         path = QPainterPath()
@@ -48,6 +39,7 @@ class FolderList(QListWidget):
         path.quadTo(2, 19, 2, 17)
         path.closeSubpath()
         with QPainter(pixmap) as painter:
+            painter.scale(80 / 22, 80 / 22)
             painter.setRenderHint(QPainter.Antialiasing)
             painter.setPen(QPen(QColor("#686868"), 1.5))
             painter.setBrush(QColor("#dedede"))
@@ -57,22 +49,24 @@ class FolderList(QListWidget):
         return icon
 
     def accepts(self, event):
-        return event.source() is self.source and event.mimeData().hasFormat(NoteList.mime_type)
+        return event.source() is self and event.mimeData().hasFormat(NoteList.mime_type)
 
     def dragEnterEvent(self, event):
         if self.accepts(event):
             event.acceptProposedAction()
+        else:
+            event.ignore()
 
     def dragMoveEvent(self, event):
         target = self.itemAt(event.position().toPoint())
-        if self.accepts(event) and target and target.data(Qt.UserRole) != -1:
+        if self.accepts(event) and target and target.data(self.kind_role) in ("folder", "parent"):
             event.acceptProposedAction()
         else:
             event.ignore()
 
     def dropEvent(self, event):
         target = self.itemAt(event.position().toPoint())
-        if self.accepts(event) and target and target.data(Qt.UserRole) != -1:
+        if self.accepts(event) and target and target.data(self.kind_role) in ("folder", "parent"):
             note_id = int(bytes(event.mimeData().data(NoteList.mime_type)))
             event.acceptProposedAction()
-            self.move_requested.emit(note_id, target.data(Qt.UserRole))
+            self.move_requested.emit(note_id, target.data(Qt.UserRole)["id"])

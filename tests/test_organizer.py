@@ -6,7 +6,7 @@ from unittest.mock import patch
 from PySide6.QtCore import QCoreApplication, QEvent, QPoint, QPointF, Qt, QTimer
 from PySide6.QtGui import QContextMenuEvent, QDrag, QDragEnterEvent, QDragMoveEvent, QDropEvent, QTextCursor
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QInputDialog, QTabBar
+from PySide6.QtWidgets import QApplication, QInputDialog, QMessageBox, QTabBar
 
 from note_calendar.window import MainWindow
 
@@ -172,12 +172,12 @@ class OrganizerTests(unittest.TestCase):
         with patch.object(QInputDialog, "getText", return_value=("과제", True)):
             w.folder_dialog(None)
         folder = w.folder_id
-        self.assertEqual(w.note_list.count(), 0)
+        self.assertEqual(w.drafts, [])
         with patch.object(QInputDialog, "getText", return_value=("프로젝트", True)):
             w.folder_dialog(folder)
-        w.folder_list.setCurrentRow(0)
-        target = w.folder_list.item(2)
-        self.assertEqual(target.text(), "프로젝트")
+        w.open_card(w.note_list.item(0))
+        target = w.note_list.item(0)
+        self.assertEqual(target.data(Qt.UserRole)["name"], "프로젝트")
         # Replace the OS drag loop. Deliver the card's actual MIME payload through
         # the folder viewport just as a same-process Qt drag backend would.
         accepted = []
@@ -186,19 +186,19 @@ class OrganizerTests(unittest.TestCase):
                 class InternalEvent(kind):
                     def source(self):
                         return drag.source()
-                e = InternalEvent(QPointF(w.folder_list.visualItemRect(target).center()), actions,
+                e = InternalEvent(QPointF(w.note_list.visualItemRect(target).center()), actions,
                                   drag.mimeData(), Qt.LeftButton, Qt.NoModifier)
-                QApplication.sendEvent(w.folder_list.viewport(), e)
+                QApplication.sendEvent(w.note_list.viewport(), e)
                 accepted.append(e.isAccepted())
             return Qt.MoveAction
         source = w.note_list.viewport()
-        start = w.note_list.visualItemRect(w.note_list.item(0)).center()
+        start = w.note_list.visualItemRect(w.note_list.item(1)).center()
         with patch.object(QDrag, "exec", new=deliver):
             QTest.mousePress(source, Qt.LeftButton, pos=start)
             QTest.mouseMove(source, start + QPoint(32, 0))
             QTest.mouseRelease(source, Qt.LeftButton, pos=start + QPoint(32, 0))
         self.assertEqual(accepted, [True, True, True])
-        w.folder_list.setCurrentRow(2)
+        w.open_card(w.note_list.item(0))
         self.assertEqual([n["id"] for n in w.drafts], [original["id"]])
         w.open_editor(None)
         w.title_input.setText("폴더 안에서 생성")
@@ -206,17 +206,85 @@ class OrganizerTests(unittest.TestCase):
         self.stop()
         self.start()
         w = self.win
-        w.folder_list.setCurrentRow(2)
-        self.assertEqual(w.note_list.count(), 2)
-        def choose_unfiled():
-            menu = self.app.activePopupWidget()
-            dest = menu.actions()[0].menu()
-            menu.setActiveAction(menu.actions()[0])
-            QTest.keyClick(menu, Qt.Key_Right)
-            dest.setActiveAction(dest.actions()[0])
-            QTest.keyClick(dest, Qt.Key_Return)
-        QTimer.singleShot(0, choose_unfiled)
-        w.card_menu(w.note_list.visualItemRect(w.note_list.item(0)).center())
-        self.assertEqual(w.note_list.count(), 1)
-        w.folder_list.setCurrentRow(1)
+        w.open_card(w.note_list.item(0))
+        self.assertEqual(len(w.drafts), 2)
+        target = w.note_list.item(0)  # 상위 위치 카드로 드래그해서 꺼내기
+        start = w.note_list.visualItemRect(w.note_list.item(1)).center()
+        source = w.note_list.viewport()
+        with patch.object(QDrag, "exec", new=deliver):
+            QTest.mousePress(source, Qt.LeftButton, pos=start)
+            QTest.mouseMove(source, start + QPoint(32, 0))
+            QTest.mouseRelease(source, Qt.LeftButton, pos=start + QPoint(32, 0))
+        self.assertEqual(len(w.drafts), 1)
+        w.open_card(w.note_list.item(0))
         self.assertTrue(any(n["title"] == "폴더 안에서 생성" for n in w.drafts))
+
+    def test_delete_cards_with_matching_ids_preserves_folder_contents(self):
+        w = self.win
+        folder = w.store.name_folder("과제")
+        note = next(n for n in w.drafts if n["id"] == folder)
+        w.store.move_note(note["id"], folder)
+        w.store.save_event("발표", "", "2026-12-16", source_note_id=note["id"])
+        w.show_library()
+        def delete_at(index, answer):
+            item = w.note_list.item(index)
+            menus = []
+            def choose():
+                menu = self.app.activePopupWidget()
+                menus.extend(a.text() for a in menu.actions())
+                menu.setActiveAction(menu.actions()[0])
+                QTest.keyClick(menu, Qt.Key_Return)
+            QTimer.singleShot(0, choose)
+            with patch.object(QMessageBox, "question", return_value=answer):
+                w.card_menu(w.note_list.visualItemRect(item).center())
+            self.assertEqual(menus, ["삭제"])
+        delete_at(0, QMessageBox.No)
+        self.assertEqual(len(w.store.folders()), 1)
+        delete_at(0, QMessageBox.Yes)
+        self.assertEqual(w.store.folders(), [])
+        self.assertEqual(len(w.drafts), 2)
+        index = next(i for i, n in enumerate(w.drafts) if n["id"] == note["id"])
+        delete_at(index, QMessageBox.No)
+        delete_at(index, QMessageBox.Yes)
+        self.assertEqual(len(w.drafts), 1)
+        self.assertIsNone(w.store.events_on("2026-12-16")[0]["source_note_id"])
+
+    def test_sort_menu_orders_folders_then_notes_and_restores_choice(self):
+        w = self.win
+        for n in w.store.notes():
+            w.store.delete(n["id"], n["revision"])
+        names = ["하늘", "Zoo", "10", "가방", "apple", "2", "나무"]
+        for name in names:
+            w.store.name_folder(name)
+            w.store.save(None, None, name, "")
+        w.show_library()
+        def groups():
+            return [(w.note_list.item(i).data(w.note_list.kind_role),
+                     w.note_list.item(i).data(Qt.UserRole)) for i in range(w.note_list.count())]
+        def verify(expected):
+            items = groups()
+            self.assertEqual([kind for kind, _ in items], ["folder"]*7 + ["note"]*7)
+            for key, rows in (("name", items[:7]), ("title", items[7:])):
+                self.assertEqual([row[key] for _, row in rows], expected)
+        actions = w.sort_button.menu().actions()
+        actions[0].trigger()
+        items = groups()
+        ordered = [row["name"] for _, row in items[:7]]
+        for sequence in (("가방", "나무", "하늘"), ("apple", "Zoo"), ("2", "10")):
+            indices = [ordered.index(n) for n in sequence]
+            self.assertEqual(indices, sorted(indices))
+        verify(ordered)
+        actions[1].trigger()
+        verify(list(reversed(names)))
+        # Updating an existing item must move it ahead of more recently created items.
+        old = w.store.notes()[-1]
+        QTest.qWait(15)
+        w.store.save(old["id"], old["revision"], old["title"], "수정됨")
+        w.store.name_folder("수정한 폴더", w.store.folders()[0]["id"])
+        w.show_library()
+        self.assertEqual(groups()[0][1]["name"], "수정한 폴더")
+        self.assertEqual(w.drafts[0]["id"], old["id"])
+        actions[0].trigger()
+        self.stop()
+        self.start()
+        self.assertTrue(self.win.sort_button.menu().actions()[0].isChecked())

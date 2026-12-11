@@ -6,12 +6,6 @@ from string import Template
 CARD_WIDTH = 162
 CARD_HEIGHT = 264
 
-CATEGORY_COLORS = {
-    "미분류": "#526068",
-    "수업": "#275F93",
-    "개인": "#805226",
-}
-
 _PALETTE = {
     "canvas": "#F6F7F4",
     "surface": "#FFFFFF",
@@ -155,24 +149,9 @@ QLabel#CardPreview {
     font-size: 13px;
     color: $text;
 }
-QListWidget#FolderList {
-    background: $canvas;
-    border: none;
-    outline: none;
-}
-QListWidget#FolderList::item {
-    padding: 7px 4px;
-    border: 1px solid transparent;
-    border-radius: 5px;
-}
-QListWidget#FolderList::item:selected {
-    background: #e2e5e3;
-    color: $text;
-}
-QListWidget#FolderList::item:focus { border-color: $focus; }
-QLabel#CategoryLabel {
+QLabel#CardDate {
     font-size: 12px;
-    font-weight: bold;
+    color: $secondary;
 }
 QLabel#CardTitle {
     font-size: 15px;

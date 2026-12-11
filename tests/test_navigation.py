@@ -1,4 +1,4 @@
-"""Desktop navigation, category selection and note persistence tests."""
+"""Desktop navigation, note persistence tests."""
 
 import sqlite3
 import unittest
@@ -7,7 +7,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor, QInputMethodEvent
+from PySide6.QtGui import QInputMethodEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
     QAbstractButton,
@@ -105,7 +105,7 @@ class NavigationTests(unittest.TestCase):
     def test_portrait_cards_wrap_to_window_width(self):
         w = self.window
         for index in range(5):
-            w.store.save(None, None, f"메모 {index}", "첫 줄\n둘째 줄", w.drafts[0]["category_id"])
+            w.store.save(None, None, f"메모 {index}", "첫 줄\n둘째 줄")
         w.show_library()
         def rectangles(width):
             w.resize(width, 660)
@@ -190,26 +190,6 @@ class NavigationTests(unittest.TestCase):
         second, = self.saved_rows(query, ("자동 저장",))
         self.assertEqual(second[:3], (first[0], "마지막 한글", first[2]))
         self.assertGreater(second[3], first[3])
-
-    def test_category_color_assignment_filter_and_reopen(self):
-        self.click_button("newNote")
-        self.commit_text(self.title, "새 분류 메모")
-        with patch("note_calendar.window.QInputDialog.getText", return_value=("과제", True)), \
-             patch("note_calendar.window.QColorDialog.getColor", return_value=QColor("#824abc")):
-            self.click_button("addCategory")
-        self.click_button("backToNotes")
-        self.assertTrue(self.window.close())
-        self.window.deleteLater()
-        self.window = MainWindow(self.db_path)
-        self.window.show()
-        self.app.processEvents()
-        category_filter = self.window.filter_combo
-        self.notes = self.window.note_list
-        category_filter.setCurrentIndex(category_filter.findText("과제"))
-        self.app.processEvents()
-        self.assertEqual(self.window.note_list.count(), 1)
-        self.assertIn("새 분류 메모", self.card_text(self.window.note_list.item(0)))
-        self.assertEqual(self.saved_rows("SELECT color FROM categories WHERE name='과제'"), [("#824abc",)])
 
     def test_cancel_then_confirm_delete_with_pending_edit(self):
         self.open_card(self.notes.item(0))
