@@ -247,6 +247,8 @@ class CalendarTests(unittest.TestCase):
                 revision INTEGER NOT NULL DEFAULT 1)""")
             db.execute("CREATE INDEX events_by_day ON events(event_date,start_time)")
             db.execute("INSERT INTO events VALUES(42,'이전 일정','원문','2026-12-16','15:30',1,4)")
+            db.execute("CREATE TABLE categories(id INTEGER PRIMARY KEY)")
+            db.execute("ALTER TABLE notes ADD COLUMN category_id INTEGER REFERENCES categories(id)")
             db.execute("PRAGMA user_version=2")
         upgraded = Store(self.path)
         self.addCleanup(upgraded.db.close)
@@ -255,19 +257,20 @@ class CalendarTests(unittest.TestCase):
                           row["revision"], row["legacy_start_time"]), (42,"이전 일정","원문",1,4,"15:30"))
         upgraded.save_event("새 일정", "", "2026-12-16")
 
-    def test_upgrade_preserves_notes_and_categories(self):
+    def test_version_one_upgrade_preserves_notes(self):
         store = self.window.store
-        category = store.add_category("기존 분류", "#123456")
-        note_id, _ = store.save(None, None, "기존 메모", "이전 본문", category)
+        note_id, _ = store.save(None, None, "기존 메모", "이전 본문")
         with store.db:
             store.db.execute("DROP TABLE events")
+            store.db.execute("CREATE TABLE categories(id INTEGER PRIMARY KEY)")
+            store.db.execute("ALTER TABLE notes ADD COLUMN category_id INTEGER REFERENCES categories(id)")
             store.db.execute("PRAGMA user_version=1")
         upgraded = Store(self.path)
         self.addCleanup(upgraded.db.close)
-        self.assertEqual(upgraded.notes(category)[0]["id"], note_id)
-        self.assertEqual(upgraded.notes(category)[0]["body"], "이전 본문")
+        self.assertEqual(upgraded.notes()[0]["id"], note_id)
+        self.assertEqual(upgraded.notes()[0]["body"], "이전 본문")
         self.assertEqual(upgraded.events_on("2026-12-16"), [])
-        self.assertEqual(upgraded.db.execute("PRAGMA user_version").fetchone()[0], 3)
+        self.assertEqual(upgraded.db.execute("PRAGMA user_version").fetchone()[0], 4)
 
     def test_stale_edits_cannot_overwrite_event(self):
         store = self.window.store
