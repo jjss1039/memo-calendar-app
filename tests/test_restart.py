@@ -9,8 +9,7 @@ from tempfile import TemporaryDirectory
 
 
 class RestartTests(unittest.TestCase):
-    def test_close_before_timer_then_relaunch(self):
-        startup = """
+    startup = """
 from PySide6.QtWidgets import QApplication
 from note_calendar.window import MainWindow
 app = QApplication([])
@@ -18,6 +17,8 @@ window = MainWindow()
 window.show()
 app.processEvents()
 """
+
+    def test_close_before_timer_then_relaunch(self):
         write = """
 window.open_editor(None)
 window.title_input.setText("종료 직전")
@@ -31,9 +32,35 @@ window.open_editor(saved)
 assert window.body_input.toPlainText() == "첫 줄\\n마지막 글자 끝"
 assert window.close()
 """
+        self.relaunch(write, read)
+
+    def test_moved_event_visible_only_on_new_date_after_relaunch(self):
+        write = """
+store = window.store
+store.save_event("보고서 준비", "", "2026-12-15", "10:00")
+event, = store.events_on("2026-12-15")
+store.save_event("보고서 제출", "표 확인\\n최종본", "2026-12-16", "14:30", event)
+assert window.close()
+"""
+        read = """
+from PySide6.QtCore import QDate, Qt
+window.calendar_button.click()
+agenda = window.agenda
+agenda.calendar.setSelectedDate(QDate(2026, 12, 15))
+assert agenda.list.count() == 0
+agenda.calendar.setSelectedDate(QDate(2026, 12, 16))
+assert agenda.list.count() == 1
+item = agenda.list.item(0)
+assert item.text() == "14:30    보고서 제출"
+assert item.data(Qt.ItemDataRole.UserRole)["description"] == "표 확인\\n최종본"
+assert window.close()
+"""
+        self.relaunch(write, read)
+
+    def relaunch(self, write, read):
         with TemporaryDirectory() as directory:
             env = dict(os.environ, LOCALAPPDATA=directory)
             for action in (write, read):
-                subprocess.run([sys.executable, "-X", "utf8", "-c", startup + action],
+                subprocess.run([sys.executable, "-X", "utf8", "-c", self.startup + action],
                                env=env, cwd=Path(__file__).resolve().parents[1],
                                check=True, timeout=20)
