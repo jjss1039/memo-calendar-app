@@ -2,9 +2,22 @@
 
 Windows 11에서 메모를 카드로 찾아 열고, 메모 속 약속을 일정으로 옮기는 개인용 데스크톱 앱이다. 제출 기한은 2026년 12월 16일이다.
 
-**5단계 월간 일정 목록과 일별 상세 보기까지 구현했다.** 메모 카드를 눌러 편집하거나 **+ 새 메모**로 작성한다. 입력을 450ms 멈추면 SQLite에 자동 저장한다. 메모 목록이나 캘린더로 이동하거나 창을 닫을 때도 대기 중인 입력을 저장한다. 데이터 파일은 Windows 사용자 폴더의 `%LOCALAPPDATA%\MemoCalendar\memo-calendar.db`에 있다.
+메모 카드를 눌러 편집하거나 **+ 새 메모**로 작성한다. 입력을 450ms 멈추면 SQLite에 자동 저장한다. 메모 목록이나 캘린더로 이동하거나 창을 닫을 때도 대기 중인 입력을 저장한다. 데이터 파일은 Windows 사용자 폴더의 `%LOCALAPPDATA%\MemoCalendar\memo-calendar.db`에 있다.
 
-## Windows PowerShell에서 실행
+## Windows 11 배포본 실행
+
+Windows 11 x64에서 **노트캘린더-1.0.exe**를 더블클릭한다. 다른 PC에 전달할 때는 이 파일 하나만 복사한다. Python·Qt는 실행 파일에 포함되며, 개인 메모와 일정은 각 PC의 사용자 데이터 폴더에 저장된다.
+
+### 단일 exe 다시 만들기
+
+아래 개발용 가상환경을 준비한 뒤 프로젝트 루트에서 실행한다. 결과는 `dist\노트캘린더-1.0.exe`다. 빌드 결과물은 Git 제외 대상이다. [PyInstaller 옵션](https://pyinstaller.org/en/stable/usage.html)
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements-build.txt
+.\.venv\Scripts\python.exe -m PyInstaller --onefile --windowed --noupx --name "노트캘린더-1.0" --specpath build --paths . note_calendar\__main__.py
+```
+
+## 개발용 소스 실행
 
 이 프로젝트 폴더에서 실행한다. 확인한 환경은 Windows 11 x64, Python 3.14.0, PySide6 6.12.0이다. 첫 설치에는 인터넷 연결이 필요하다.
 
@@ -52,4 +65,4 @@ py -3.14 -m venv .venv
 | [설계 문서](docs/design.md) | 승인된 기술과 메모 중심 UI, 메모·카테고리·일정의 데이터 구조, 우클릭 등록 동작을 설명한다. |
 | [개발 기록](docs/development-log.md) | 설계 변경, 실제 실행·실패·수정·재검증, 후속 단계와 보고서 근거를 기록한다. |
 
-5단계의 월간·일별 보기 전환과 기존 기능의 회귀 테스트를 수행했다. Windows exe의 단일 파일·폴더형 선택과 배포본 검증은 6단계에 진행한다.
+5단계의 월간·일별 보기 전환과 기존 기능의 회귀 테스트를 수행했다. 6단계에서 Windows 11 x64 단일 exe를 제작하고 실제 배포본의 실행과 복원을 검증했다.

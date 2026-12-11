@@ -22,7 +22,7 @@ Windows 11 PC 한 대에서 개인이 여러 메모를 정리하고, 메모 속 
 | 화면 배치 | 좌우 3분할, 탭, 위아래 분할 | 메모 목록을 시작 화면으로 삼고 편집기·캘린더로 각각 이동한다. 넓은 편집 공간을 확보하고 메모를 정리하는 데 집중할 수 있다. |
 | 일정 저장 후 | 등록한 날짜의 달력 화면으로 이동 | 메모에서 등록하면 편집 화면에 머문다. 사용자가 달력을 열 때 등록한 날짜를 선택해 확인한다. |
 | 분류와 저장 | 고정 분류와 자동 저장 제안 | 사용자가 이름·색상을 정한 카테고리를 생성한다. 메모는 하나의 카테고리를 참조하고 자동 저장한다. |
-| 배포 | PyInstaller 폴더형을 우선 검토 | 최종 제출물은 Windows 11용 exe다. 단일 파일과 폴더형 중 선택은 6단계에서 한다. |
+| 배포 | PyInstaller 폴더형을 우선 검토 | 최종 제출물은 Windows 11용 exe다. 6단계에서 단일 파일 배포를 확정했다. |
 
 PySide6에서는 각 화면을 위젯으로 관리하고 한 번에 현재 화면 하나를 표시할 수 있다. 날짜 계산·격자 입력을 직접 구현하는 Tkinter 대안의 부담과 비교해, 텍스트 선택과 일정 등록의 연결에 실험 시간을 쓸 수 있다. [Qt 화면 전환](https://doc.qt.io/qtforpython-6/PySide6/QtWidgets/QStackedWidget.html) · [Qt 월간 달력](https://doc.qt.io/qtforpython-6/PySide6/QtWidgets/QCalendarWidget.html) · [Python Tkinter](https://docs.python.org/ko/3/library/tkinter.html)
 
@@ -73,6 +73,6 @@ PySide6에서는 각 화면을 위젯으로 관리하고 한 번에 현재 화�
 | 5 | 월간 목록·일별 상세 전환과 통합 테스트 | 실제 Windows 11에서 한글 입력기 조합, 전환 시 자동 저장, 종료 및 재실행을 함께 확인한다. |
 | 6 | Windows 11용 exe, 배포 설명 | 단일 파일과 폴더형의 시작 동작·전달 편의·포함 리소스를 비교해 배포 방식을 결정하고 최종 배포본을 검증한다. |
 
-PyInstaller는 Windows에서 빌드해 Python 인터프리터와 필요한 모듈을 동봉할 수 있는 배포 후보다. 폴더형은 포함된 파일을 확인하기 쉽고 단일 파일은 전달할 파일이 하나다. 6단계에서 시연 환경에 맞춰 선택한다. [PyInstaller 배포 방식](https://pyinstaller.org/en/stable/operating-mode.html)
+PyInstaller는 Windows에서 빌드해 Python 인터프리터와 필요한 모듈을 동봉할 수 있는 배포 도구다. 폴더형은 포함된 파일을 확인하기 쉽고 단일 파일은 전달할 파일이 하나다. 6단계에서 전달할 파일 하나를 요청해 단일 파일로 제작했다. [PyInstaller 배포 방식](https://pyinstaller.org/en/stable/operating-mode.html)
 
 구현 범위, 실행 환경, 실제 테스트와 문제 해결 이력은 [개발 기록](development-log.md)에 누적한다.
