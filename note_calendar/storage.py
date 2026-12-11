@@ -39,17 +39,12 @@ class Store:
                     self.db.execute("ALTER TABLE events DROP COLUMN start_time")
                     self.db.execute("CREATE INDEX events_by_day ON events(event_date)")
                     self.db.execute("PRAGMA user_version = 3")
-                elif version not in (3, 4):
+                elif version not in (3, 4, 5):
                     raise sqlite3.DatabaseError("지원하지 않는 데이터베이스 버전입니다.")
                 if version in (1, 2, 3):
                     self.db.execute("ALTER TABLE notes DROP COLUMN category_id")
                     self.db.execute("DROP TABLE categories")
-                self.db.execute("""CREATE TABLE IF NOT EXISTS folders (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE COLLATE NOCASE,
-                    updated_at TEXT NOT NULL DEFAULT '')""")
-                self.db.execute("""CREATE TABLE IF NOT EXISTS placements (
-                    note_id INTEGER PRIMARY KEY REFERENCES notes(id) ON DELETE CASCADE,
-                    folder_id INTEGER NOT NULL REFERENCES folders(id) ON DELETE CASCADE)""")
+                self.initialize_folders()
                 self.db.execute("""CREATE TABLE IF NOT EXISTS recent_notes (
                     seq INTEGER PRIMARY KEY, note_id INTEGER NOT NULL UNIQUE
                     REFERENCES notes(id) ON DELETE CASCADE)""")
@@ -57,20 +52,37 @@ class Store:
                     note_id INTEGER NOT NULL REFERENCES notes(id) ON DELETE CASCADE,
                     revision INTEGER NOT NULL, first INTEGER NOT NULL, last INTEGER NOT NULL,
                     closed INTEGER NOT NULL, PRIMARY KEY(note_id,first))""")
-                if version < 4:
-                    columns = self.db.execute("PRAGMA table_info(folders)").fetchall()
-                    if not any(row["name"] == "updated_at" for row in columns):
-                        self.db.execute("ALTER TABLE folders ADD COLUMN updated_at TEXT NOT NULL DEFAULT ''")
-                        self.db.execute("""UPDATE folders SET updated_at=COALESCE((
-                            SELECT max(notes.updated_at) FROM placements JOIN notes ON notes.id=note_id
-                            WHERE folder_id=folders.id), '')""")
-                    self.db.execute("PRAGMA user_version = 4")
+                self.db.execute("PRAGMA user_version = 5")
                 self.db.execute("""CREATE TABLE IF NOT EXISTS library_settings (
                     id INTEGER PRIMARY KEY CHECK(id=1),
                     sort_order TEXT NOT NULL CHECK(sort_order IN ('name','modified')))""")
         except Exception:
             self.db.close()
             raise
+
+    def initialize_folders(self):
+        columns = {r["name"] for r in self.db.execute("PRAGMA table_info(folders)")}
+        if columns and "parent_id" not in columns:
+            self.db.execute("ALTER TABLE folders RENAME TO old_folders")
+            self.db.execute("ALTER TABLE placements RENAME TO old_placements")
+        self.db.execute("""CREATE TABLE IF NOT EXISTS folders (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL COLLATE NOCASE,
+            parent_id INTEGER REFERENCES folders(id) DEFERRABLE INITIALLY DEFERRED,
+            updated_at TEXT NOT NULL DEFAULT '')""")
+        self.db.execute("""CREATE UNIQUE INDEX IF NOT EXISTS folder_names
+            ON folders(COALESCE(parent_id,0), name COLLATE NOCASE)""")
+        self.db.execute("""CREATE TABLE IF NOT EXISTS placements (
+            note_id INTEGER PRIMARY KEY REFERENCES notes(id) ON DELETE CASCADE,
+            folder_id INTEGER NOT NULL REFERENCES folders(id) ON DELETE CASCADE)""")
+        if columns and "parent_id" not in columns:
+            timestamp = "updated_at" if "updated_at" in columns else """COALESCE((
+                SELECT MAX(n.updated_at) FROM old_placements p JOIN notes n ON n.id=p.note_id
+                WHERE p.folder_id=old_folders.id), '')"""
+            self.db.execute(f"""INSERT INTO folders(id,name,updated_at)
+                SELECT id,name,{timestamp} FROM old_folders""")
+            self.db.execute("INSERT INTO placements SELECT note_id,folder_id FROM old_placements")
+            self.db.execute("DROP TABLE old_placements")
+            self.db.execute("DROP TABLE old_folders")
 
     def initialize(self):
         self.db.execute("""CREATE TABLE notes (
@@ -134,26 +146,61 @@ class Store:
         if not cursor.rowcount:
             raise sqlite3.DatabaseError("다른 창에서 변경한 일정입니다. 목록을 다시 열어 확인해 주세요.")
 
-    def folders(self):
-        return self.db.execute("SELECT * FROM folders ORDER BY name COLLATE NOCASE").fetchall()
+    def folders(self, parent_id=None):
+        return self.db.execute("SELECT * FROM folders WHERE parent_id IS ? ORDER BY name",
+                               (parent_id,)).fetchall()
 
-    def name_folder(self, name, folder_id=None):
+    def folder(self, folder_id):
+        return self.db.execute("SELECT * FROM folders WHERE id=?", (folder_id,)).fetchone()
+
+    def note(self, note_id):
+        return self.db.execute("SELECT * FROM notes WHERE id=?", (note_id,)).fetchone()
+
+    def touch_folder(self, folder_id):
+        self.db.execute("UPDATE folders SET updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?",
+                        (folder_id,))
+
+    def name_folder(self, name, folder_id=None, *, parent_id=None):
         name = name.strip()
         if not name:
             raise ValueError("폴더 이름을 입력해 주세요.")
         with self.db:
             if folder_id is None:
-                return self.db.execute("INSERT INTO folders(name,updated_at) VALUES (?,strftime('%Y-%m-%dT%H:%M:%fZ','now'))", (name,)).lastrowid
+                self.touch_folder(parent_id)
+                return self.db.execute("""INSERT INTO folders(name,parent_id,updated_at)
+                    VALUES (?,?,strftime('%Y-%m-%dT%H:%M:%fZ','now'))""", (name, parent_id)).lastrowid
             cursor = self.db.execute("""UPDATE folders SET name=?, updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
                 WHERE id=?""", (name, folder_id))
             self.check_revision(cursor)
             return folder_id
 
+    def move_folder(self, folder_id, parent_id):
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            folder = self.folder(folder_id)
+            if folder is None:
+                raise ValueError("이동할 폴더를 찾을 수 없습니다.")
+            cycle = self.db.execute("""WITH RECURSIVE ancestors(id,parent_id) AS (
+                SELECT id,parent_id FROM folders WHERE id=? UNION
+                SELECT f.id,f.parent_id FROM folders f JOIN ancestors a ON f.id=a.parent_id)
+                SELECT 1 FROM ancestors WHERE id=?""", (parent_id, folder_id)).fetchone()
+            if cycle:
+                raise ValueError("자기 자신이나 하위 폴더로 이동할 수 없습니다.")
+            self.db.execute("""UPDATE folders SET parent_id=?, updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
+                WHERE id=?""", (parent_id, folder_id))
+            self.touch_folder(folder["parent_id"])
+            self.touch_folder(parent_id)
+
     def delete_folder(self, folder):
         with self.db:
-            cursor = self.db.execute("DELETE FROM folders WHERE id=? AND name=? AND updated_at=?",
-                                     (folder["id"], folder["name"], folder["updated_at"]))
+            key, parent = folder["id"], folder["parent_id"]
+            if parent is not None:
+                self.db.execute("UPDATE placements SET folder_id=? WHERE folder_id=?", (parent, key))
+            cursor = self.db.execute("DELETE FROM folders WHERE id=? AND name=? AND updated_at=? AND parent_id IS ?",
+                                     (key, folder["name"], folder["updated_at"], parent))
             self.check_revision(cursor)
+            self.db.execute("UPDATE folders SET parent_id=? WHERE parent_id=?", (parent, key))
+            self.touch_folder(parent)
 
     def touch_folder_of(self, note_id):
         self.db.execute("""UPDATE folders SET updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')

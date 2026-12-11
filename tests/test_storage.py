@@ -35,7 +35,14 @@ class StorageTests(unittest.TestCase):
             store.db.execute("INSERT INTO categories VALUES (1, '수업', '#112233')")
             store.db.execute("ALTER TABLE notes ADD COLUMN category_id INTEGER REFERENCES categories(id)")
             store.db.execute("UPDATE notes SET category_id=1")
-            store.db.execute("ALTER TABLE folders DROP COLUMN updated_at")
+            store.db.execute("CREATE TEMP TABLE old_links AS SELECT * FROM placements")
+            store.db.execute("DROP TABLE placements")
+            store.db.execute("DROP TABLE folders")
+            store.db.execute("CREATE TABLE folders(id INTEGER PRIMARY KEY, name TEXT UNIQUE)")
+            store.db.execute("INSERT INTO folders VALUES (?, '과제')", (folder,))
+            store.db.execute("""CREATE TABLE placements(note_id INTEGER PRIMARY KEY REFERENCES notes(id),
+                folder_id INTEGER REFERENCES folders(id))""")
+            store.db.execute("INSERT INTO placements SELECT * FROM old_links")
             store.db.execute("PRAGMA user_version=3")
         migrated = self.connect()
         self.assertNotIn("categories", [r[0] for r in migrated.db.execute(
@@ -58,3 +65,23 @@ class StorageTests(unittest.TestCase):
         with self.assertRaises(sqlite3.DatabaseError):
             self.store.delete(*args)
         self.assertEqual(other.notes()[0]["body"], "다른 창에서 저장")
+
+    def test_folder_tree_constraints_and_delete_promotion(self):
+        store = self.store
+        top = store.name_folder("자료")
+        middle = store.name_folder("주간", parent_id=top)
+        leaf = store.name_folder("자료", parent_id=middle)
+        note, _ = store.save(None, None, "보고서", "내용", folder_id=middle)
+        for target in (top, middle, leaf):
+            with self.assertRaises(ValueError):
+                store.move_folder(top, target)
+        duplicate = store.name_folder("자료", parent_id=top)
+        with self.assertRaises(sqlite3.IntegrityError):
+            store.delete_folder(store.folder(middle))
+        self.assertEqual(store.notes(middle)[0]["id"], note)
+        store.delete_folder(store.folder(duplicate))
+        store.delete_folder(store.folder(middle))
+        restored = self.connect()
+        self.assertEqual(restored.folder(leaf)["parent_id"], top)
+        self.assertEqual(restored.notes(top)[0]["id"], note)
+        self.assertEqual(restored.db.execute("PRAGMA foreign_key_check").fetchall(), [])

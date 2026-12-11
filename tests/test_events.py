@@ -270,7 +270,7 @@ class CalendarTests(unittest.TestCase):
         self.assertEqual(upgraded.notes()[0]["id"], note_id)
         self.assertEqual(upgraded.notes()[0]["body"], "이전 본문")
         self.assertEqual(upgraded.events_on("2026-12-16"), [])
-        self.assertEqual(upgraded.db.execute("PRAGMA user_version").fetchone()[0], 4)
+        self.assertEqual(upgraded.db.execute("PRAGMA user_version").fetchone()[0], 5)
 
     def test_stale_edits_cannot_overwrite_event(self):
         store = self.window.store
