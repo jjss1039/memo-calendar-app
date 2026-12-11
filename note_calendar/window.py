@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
 )
 
 from .storage import Store
+from .agenda import DayAgenda
 from .theme import CARD_HEIGHT, STYLESHEET
 
 
@@ -206,7 +207,8 @@ class MainWindow(QMainWindow):
         calendar.setLocale(QLocale("ko_KR"))
         calendar.setVerticalHeaderFormat(QCalendarWidget.VerticalHeaderFormat.NoVerticalHeader)
         layout.addWidget(calendar, 1)
-        layout.addWidget(label("날짜별 일정 관리는 3단계에서 추가됩니다.", "Muted"))
+        self.agenda = DayAgenda(self.store, calendar)
+        layout.addWidget(self.agenda, 1)
         return page
 
     def open_card(self, item: QListWidgetItem):
@@ -338,6 +340,7 @@ class MainWindow(QMainWindow):
     def show_calendar(self):
         if self.flush_editor():
             self.pages.setCurrentWidget(self.calendar_page)
+            self.agenda.refresh()
             self.calendar_button.setChecked(True)
             self.status.clear()
 
