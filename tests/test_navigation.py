@@ -1,17 +1,19 @@
-"""Button, card and draft interactions for the first-stage desktop UI."""
+"""Desktop navigation, category selection and note persistence tests."""
 
+import sqlite3
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QInputMethodEvent
+from PySide6.QtGui import QColor, QInputMethodEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
     QAbstractButton,
     QApplication,
     QCalendarWidget,
-    QLabel,
+    QLabel, QMessageBox,
     QLineEdit,
     QListWidget,
     QPlainTextEdit,
@@ -147,6 +149,75 @@ class NavigationTests(unittest.TestCase):
         self.assert_page(self.title)
         self.assertEqual(self.title.text(), "시연 메모")
         self.assertEqual(self.body.toPlainText(), "일정 후보\n두 번째 줄")
+
+    def saved_rows(self, sql, args=()):
+        db = sqlite3.connect(self.db_path)
+        try:
+            return db.execute(sql, args).fetchall()
+        finally:
+            db.close()
+
+    def test_idle_autosave_then_immediate_navigation(self):
+        self.click_button("newNote")
+        self.commit_text(self.title, "자동 저장")
+        QTest.qWait(self.window.autosave.interval() + 200)
+        query = "SELECT id, body, created_at, updated_at FROM notes WHERE title=?"
+        first, = self.saved_rows(query, ("자동 저장",))
+        self.commit_text(self.body, "마지막 한글")
+        self.click_button("navCalendar")
+        second, = self.saved_rows(query, ("자동 저장",))
+        self.assertEqual(second[:3], (first[0], "마지막 한글", first[2]))
+        self.assertGreater(second[3], first[3])
+
+    def test_category_color_assignment_filter_and_reopen(self):
+        self.click_button("newNote")
+        self.commit_text(self.title, "새 분류 메모")
+        with patch("note_calendar.window.QInputDialog.getText", return_value=("과제", True)), \
+             patch("note_calendar.window.QColorDialog.getColor", return_value=QColor("#824abc")):
+            self.click_button("addCategory")
+        self.click_button("backToNotes")
+        self.assertTrue(self.window.close())
+        self.window.deleteLater()
+        self.window = MainWindow(self.db_path)
+        self.window.show()
+        self.app.processEvents()
+        category_filter = self.window.filter_combo
+        self.notes = self.window.note_list
+        category_filter.setCurrentIndex(category_filter.findText("과제"))
+        self.app.processEvents()
+        self.assertEqual(self.window.note_list.count(), 1)
+        self.assertIn("새 분류 메모", self.card_text(self.window.note_list.item(0)))
+        self.assertEqual(self.saved_rows("SELECT color FROM categories WHERE name='과제'"), [("#824abc",)])
+
+    def test_cancel_then_confirm_delete_with_pending_edit(self):
+        self.open_card(self.notes.item(0))
+        note_id = self.window.note_id
+        self.commit_text(self.body, "삭제 전 수정")
+        with patch("note_calendar.window.QMessageBox.question", return_value=QMessageBox.No):
+            self.click_button("deleteNote")
+        self.assert_page(self.title)
+        with patch("note_calendar.window.QMessageBox.question", return_value=QMessageBox.Yes):
+            self.click_button("deleteNote")
+        self.assert_page(self.notes)
+        QTest.qWait(self.window.autosave.interval() + 100)
+        self.assertEqual(self.saved_rows("SELECT id FROM notes WHERE id=?", (note_id,)), [])
+        self.assertEqual(self.notes.count(), 1)
+
+    def test_locked_database_preserves_editor_until_retry(self):
+        self.click_button("newNote")
+        self.commit_text(self.title, "재시도")
+        lock = sqlite3.connect(self.db_path)
+        try:
+            lock.execute("BEGIN IMMEDIATE")
+            self.click_button("navCalendar")
+            self.assert_page(self.title)
+            self.assertEqual(self.title.text(), "재시도")
+            self.assertIn("저장 실패", self.window.status.text())
+        finally:
+            lock.close()
+        self.click_button("navCalendar")
+        self.assert_page(self.calendar)
+        self.assertEqual(self.saved_rows("SELECT count(*) FROM notes WHERE title='재시도'"), [(1,)])
 
 
 if __name__ == "__main__":
