@@ -9,7 +9,7 @@ from note_calendar.window import MainWindow
 def main() -> int:
     app = QApplication(sys.argv)
     app.setApplicationName("노트캘린더")
-    app.setApplicationVersion("1.0")
+    app.setApplicationVersion("2.0")
     try:
         window = MainWindow()
     except (OSError, sqlite3.Error) as error:

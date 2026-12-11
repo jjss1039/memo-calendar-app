@@ -7,11 +7,12 @@ from PySide6.QtCore import QLocale, QSize, Qt, QTimer, QSignalBlocker
 from PySide6.QtGui import QColor, QGuiApplication, QIcon, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView, QButtonGroup, QCalendarWidget, QColorDialog, QComboBox, QInputDialog, QFrame, QHBoxLayout,
-    QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMessageBox, QTabBar,
+    QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMessageBox, QMenu, QTabBar,
     QPushButton, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget,
 )
 
 from .folding import MemoBody
+from .folders import FolderList, NoteList
 from .storage import Store
 from .agenda import DayAgenda, EventDialog
 from .theme import CARD_HEIGHT, STYLESHEET
@@ -75,10 +76,11 @@ class MainWindow(QMainWindow):
     def __init__(self, db_path: Path | None = None):
         super().__init__()
         self.setObjectName("MainWindow")
-        self.setWindowTitle("노트캘린더 1.0")
+        self.setWindowTitle("노트캘린더 2.0")
         self.resize(880, 660)
         self.setMinimumSize(450, 420)
         self.store = Store(db_path)
+        self.folder_id = -1
         self.note_id = None
         self.revision = None
         self.dirty = False
@@ -162,7 +164,24 @@ class MainWindow(QMainWindow):
         self.filter_combo.setAccessibleName("목록 카테고리 필터")
         self.filter_combo.currentIndexChanged.connect(self.show_library)
         layout.addWidget(self.filter_combo)
-        self.note_list = QListWidget()
+        self.note_list = NoteList()
+        self.note_list.setDragEnabled(True)
+        self.note_list.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.note_list.customContextMenuRequested.connect(self.card_menu)
+        self.folder_list = FolderList(self.note_list)
+        self.folder_list.currentItemChanged.connect(self.select_folder)
+        self.folder_list.move_requested.connect(self.move_note)
+        sidebar = QVBoxLayout()
+        sidebar.addWidget(self.folder_list)
+        new_folder = button("+ 폴더", "newFolder", "SecondaryButton")
+        new_folder.clicked.connect(lambda: self.folder_dialog(None))
+        self.rename_folder = button("이름 변경", "renameFolder", "SecondaryButton")
+        self.rename_folder.clicked.connect(lambda: self.folder_dialog(self.folder_id))
+        sidebar.addWidget(new_folder)
+        sidebar.addWidget(self.rename_folder)
+        columns = QHBoxLayout()
+        columns.addLayout(sidebar, 1)
+        layout.addLayout(columns, 1)
         self.note_list.setObjectName("noteList")
         self.note_list.setProperty("role", "NoteList")
         self.note_list.setAccessibleName("메모 목록")
@@ -171,7 +190,7 @@ class MainWindow(QMainWindow):
         self.note_list.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         self.note_list.itemClicked.connect(self.open_card)
         self.note_list.itemActivated.connect(self.open_card)
-        layout.addWidget(self.note_list)
+        columns.addWidget(self.note_list, 4)
         return page
 
     def load_organizer(self):
@@ -183,6 +202,16 @@ class MainWindow(QMainWindow):
             self.recent.setTabData(tab, note["id"])
             self.recent.setTabToolTip(tab, title)
         self.recent.setVisible(self.recent.count() > 0)
+        with QSignalBlocker(self.folder_list):
+            self.folder_list.clear()
+            entries = [(-1, "전체 메모"), (None, "폴더 없음")]
+            entries.extend((row["id"], row["name"]) for row in self.store.folders())
+            for key, name in entries:
+                item = QListWidgetItem(name, self.folder_list)
+                item.setData(Qt.UserRole, key)
+                if key == self.folder_id:
+                    self.folder_list.setCurrentItem(item)
+        self.rename_folder.setEnabled(self.folder_id not in (None, -1))
 
     def open_recent(self, index):
         if index >= 0:
@@ -201,6 +230,46 @@ class MainWindow(QMainWindow):
             self.load_organizer()
         except sqlite3.Error as error:
             self.status.setText(str(error))
+
+    def select_folder(self, item, previous):
+        if item:
+            self.folder_id = item.data(Qt.UserRole)
+            self.show_library()
+
+    def folder_dialog(self, key):
+        name, ok = QInputDialog.getText(self, "폴더 이름 변경" if key else "폴더 생성",
+                                        "폴더 이름", text=self.folder_list.currentItem().text() if key else "")
+        if not ok:
+            return
+        try:
+            self.folder_id = self.store.name_folder(name, key)
+        except (ValueError, sqlite3.Error) as error:
+            QMessageBox.warning(self, "폴더 저장 실패", "이미 사용한 이름입니다." if isinstance(error, sqlite3.IntegrityError) else str(error))
+            return
+        self.show_library()
+
+    def card_menu(self, point):
+        item = self.note_list.itemAt(point)
+        if item is None:
+            return
+        menu = QMenu(self)
+        targets = menu.addMenu("폴더로 이동")
+        for index in range(1, self.folder_list.count()):
+            folder = self.folder_list.item(index)
+            action = targets.addAction(folder.text().replace("&", "&&"))
+            action.setData(folder.data(Qt.UserRole))
+        chosen = menu.exec(self.note_list.viewport().mapToGlobal(point))
+        if chosen in targets.actions():
+            self.move_note(item.data(Qt.UserRole), chosen.data())
+        menu.deleteLater()
+
+    def move_note(self, note_id, folder_id):
+        try:
+            self.store.move_note(note_id, folder_id)
+        except sqlite3.Error as error:
+            self.status.setText(f"이동 실패 · {error}")
+            return
+        self.show_library()
 
     def build_editor(self) -> QWidget:
         page, layout = self.page_layout()
@@ -327,7 +396,7 @@ class MainWindow(QMainWindow):
         try:
             self.note_id, self.revision = self.store.save(
                 self.note_id, self.revision, title, body, self.category_combo.currentData(),
-                folds=self.body_input.fold_ranges())
+                folds=self.body_input.fold_ranges(), folder_id=None if self.folder_id == -1 else self.folder_id)
         except sqlite3.Error as error:
             self.status.setText(f"저장 실패 · {error}")
             return False
@@ -377,7 +446,7 @@ class MainWindow(QMainWindow):
             category_id = self.filter_combo.currentData()
             self.load_categories(self.filter_combo, category_id, include_all=True)
             self.load_organizer()
-            self.drafts = self.store.notes(self.filter_combo.currentData())
+            self.drafts = self.store.notes(self.filter_combo.currentData(), self.folder_id)
         except sqlite3.Error as error:
             self.status.setText(f"목록 열기 실패 · {error}")
             return
@@ -388,6 +457,7 @@ class MainWindow(QMainWindow):
         for draft in self.drafts:
             item = QListWidgetItem(self.note_list)
             item.setSizeHint(QSize(0, CARD_HEIGHT))
+            item.setData(Qt.UserRole, draft["id"])
             item.setData(Qt.ItemDataRole.AccessibleTextRole,
                          f"{draft['category']}, {draft['title'] or '제목 없는 메모'}")
             self.note_list.setItemWidget(item, note_card(draft))
