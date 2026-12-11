@@ -4,7 +4,9 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from PySide6.QtCore import QCoreApplication, QDate, QEvent, QTimer
+from PySide6.QtCore import QCoreApplication, QDate, QEvent, QTimer, Qt
+from PySide6.QtGui import QContextMenuEvent
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialogButtonBox, QMessageBox
 
 from note_calendar.storage import Store
@@ -52,18 +54,20 @@ class CalendarTests(unittest.TestCase):
 
         def create(dialog):
             dialog.title.setText("발표")
-            dialog.start.setText("09:00")
             dialog.description.setPlainText("자료\n검토")
         self.submit(self.agenda.add, create)
-        self.assertEqual(self.agenda.list.currentItem().text(), "09:00    발표")
+        self.assertEqual(self.agenda.list.currentItem().text(), "발표")
+
+        self.assertTrue(self.calendar.dateTextFormat(self.day).fontUnderline())
 
         def move(dialog):
-            dialog.day.setDate(target)
-            dialog.start.setText("00:00")
+            dialog.day.setText("2027-01-23")
             dialog.title.setText("변경된 발표")
         self.submit(self.agenda.edit, move)
+        self.assertFalse(self.calendar.dateTextFormat(self.day).fontUnderline())
+        self.assertTrue(self.calendar.dateTextFormat(target).fontUnderline())
         self.assertEqual(self.calendar.selectedDate(), target)
-        self.assertEqual(self.agenda.list.currentItem().text(), "00:00    변경된 발표")
+        self.assertEqual(self.agenda.list.currentItem().text(), "변경된 발표")
         self.calendar.setSelectedDate(self.day)
         self.assertEqual(self.agenda.list.count(), 0)
         self.calendar.setSelectedDate(target)
@@ -77,18 +81,15 @@ class CalendarTests(unittest.TestCase):
             self.agenda.remove.click()
         self.assertEqual(self.agenda.list.count(), 0)
         self.assertEqual(self.window.store.events_on("2027-01-23"), [])
+        self.assertFalse(self.calendar.dateTextFormat(target).fontUnderline())
 
     def test_required_fields_and_invalid_dates(self):
         store = self.window.store
-        for title, day, start in [(" ", "2028-02-29", "09:00"), ("일정", "", "09:00"),
-                                  ("일정", "2027-02-29", "09:00"), ("일정", "2028-02-29", ""),
-                                  ("일정", "2028-02-29", "24:00"), ("일정", "2028-02-29", "12:60")]:
-            with self.subTest(title=title, day=day, start=start), self.assertRaises(ValueError):
-                store.save_event(title, "", day, start)
-        for start in ("23:59", "00:00", "12:00"):
-            store.save_event("같은 제목", "", "2028-02-29", start)
-        self.assertEqual([r["start_time"] for r in store.events_on("2028-02-29")],
-                         ["00:00", "12:00", "23:59"])
+        for title, day in [(" ", "2028-02-29"), ("일정", ""), ("일정", "2027-02-29")]:
+            with self.subTest(title=title, day=day), self.assertRaises(ValueError):
+                store.save_event(title, "", day)
+        ids = [store.save_event("같은 제목", "", "2028-02-29") for _ in range(2)]
+        self.assertEqual([r["id"] for r in store.events_on("2028-02-29")], ids)
 
     def test_invalid_input_stays_in_dialog_and_cancel_writes_nothing(self):
         dialog = EventDialog(self.window.store, self.day, None, self.agenda)
@@ -97,18 +98,110 @@ class CalendarTests(unittest.TestCase):
         save.click()
         self.assertIn("제목", dialog.error.text())
         dialog.title.setText("초안")
+        dialog.day.clear()
         save.click()
-        self.assertIn("시작 시각", dialog.error.text())
+        self.assertIn("날짜", dialog.error.text())
         self.assertTrue(dialog.isVisible())
         self.assertEqual(dialog.title.text(), "초안")
         dialog.reject()
         self.assertEqual(self.window.store.events_on("2026-12-16"), [])
 
     def test_month_navigation_updates_day_list(self):
-        self.window.store.save_event("새해", "", "2027-01-01", "08:00")
+        self.window.store.save_event("새해", "", "2027-01-01")
         self.calendar.showNextMonth()
         self.assertEqual(self.calendar.selectedDate(), QDate(2027, 1, 1))
-        self.assertEqual(self.agenda.list.item(0).text(), "08:00    새해")
+        self.assertEqual(self.agenda.list.item(0).text(), "새해")
+
+    def test_selection_context_menu_cancel_save_and_unlink(self):
+        self.window.notes_button.click()
+        self.window.open_editor(None)
+        body = self.window.body_input
+        body.setFocus()
+        selection = "\n  발표 준비  \n 장소 확인\n"
+        content = "앞" + selection + "뒤"
+        body.setPlainText(content)
+        self.app.processEvents()
+        def point(position):
+            cursor = body.textCursor()
+            cursor.setPosition(position)
+            return body.cursorRect(cursor).center()
+        viewport = body.viewport()
+        QTest.mousePress(viewport, Qt.LeftButton, pos=point(1))
+        QTest.mouseMove(viewport, point(len(content)-1))
+        QTest.mouseRelease(viewport, Qt.LeftButton, pos=point(len(content)-1))
+        self.assertEqual(body.textCursor().selectedText().replace("\u2029", "\n"), selection)
+
+        def open_menu(where, dialog_action=None):
+            seen = []
+            def choose():
+                menu = self.app.activePopupWidget()
+                action = menu.actions()[-1]
+                seen.extend((action.text(), action.isEnabled()))
+                if action.isEnabled() and dialog_action:
+                    menu.setActiveAction(action)
+                    QTimer.singleShot(0, dialog_action)
+                    QTest.keyClick(menu, Qt.Key_Return)
+                else:
+                    menu.close()
+            QTimer.singleShot(0, choose)
+            event = QContextMenuEvent(QContextMenuEvent.Mouse, where, viewport.mapToGlobal(where))
+            QApplication.sendEvent(viewport, event)
+            return seen
+
+        self.assertEqual(open_menu(point(0)), ["캘린더 일정에 추가", False])
+        seen = []
+        def cancel():
+            dialog = self.app.activeModalWidget()
+            seen.extend((dialog.title.text(), dialog.description.toPlainText(), dialog.day.text()))
+            dialog.reject()
+        self.assertEqual(open_menu(point(4), cancel), ["캘린더 일정에 추가", True])
+        self.assertEqual(seen, ["발표 준비", selection, ""])
+        self.assertEqual(self.window.store.event_days(), set())
+        self.assertIs(self.window.pages.currentWidget(), self.window.editor)
+
+        def save():
+            dialog = self.app.activeModalWidget()
+            dialog.day.setText("2028-02-29")
+            dialog.save()
+        open_menu(point(4), save)
+        self.assertIs(self.window.pages.currentWidget(), self.window.editor)
+        self.assertEqual(body.toPlainText(), content)
+        event, = self.window.store.events_on("2028-02-29")
+        self.assertEqual(event["description"], selection)
+        self.assertEqual(event["source_note_id"], self.window.note_id)
+        with patch.object(QMessageBox, "question", return_value=QMessageBox.Yes):
+            self.window.delete_note()
+        restored, = self.window.store.events_on("2028-02-29")
+        self.assertIsNone(restored["source_note_id"])
+        self.assertEqual(restored["title"], "발표 준비")
+        self.assertTrue(self.calendar.dateTextFormat(QDate(2028, 2, 29)).fontUnderline())
+
+    def test_underline_stays_until_last_event_removed(self):
+        store = self.window.store
+        for name in ("하나", "둘"):
+            store.save_event(name, "", "2026-12-16")
+        for remaining in (True, False):
+            store.delete_event(store.events_on("2026-12-16")[0])
+            self.agenda.refresh()
+            self.assertEqual(self.calendar.dateTextFormat(self.day).fontUnderline(), remaining)
+
+    def test_version_two_migration_preserves_old_event(self):
+        db = self.window.store.db
+        with db:
+            db.execute("DROP TABLE events")
+            db.execute("""CREATE TABLE events(id INTEGER PRIMARY KEY AUTOINCREMENT,
+                title TEXT NOT NULL, description TEXT NOT NULL, event_date TEXT NOT NULL,
+                start_time TEXT NOT NULL, source_note_id INTEGER REFERENCES notes(id) ON DELETE SET NULL,
+                revision INTEGER NOT NULL DEFAULT 1)""")
+            db.execute("CREATE INDEX events_by_day ON events(event_date,start_time)")
+            db.execute("INSERT INTO events VALUES(42,'이전 일정','원문','2026-12-16','15:30',1,4)")
+            db.execute("PRAGMA user_version=2")
+        upgraded = Store(self.path)
+        self.addCleanup(upgraded.db.close)
+        row, = upgraded.events_on("2026-12-16")
+        self.assertEqual((row["id"], row["title"], row["description"], row["source_note_id"],
+                          row["revision"], row["legacy_start_time"]), (42,"이전 일정","원문",1,4,"15:30"))
+        upgraded.save_event("새 일정", "", "2026-12-16")
 
     def test_upgrade_preserves_notes_and_categories(self):
         store = self.window.store
@@ -122,14 +215,14 @@ class CalendarTests(unittest.TestCase):
         self.assertEqual(upgraded.notes(category)[0]["id"], note_id)
         self.assertEqual(upgraded.notes(category)[0]["body"], "이전 본문")
         self.assertEqual(upgraded.events_on("2026-12-16"), [])
-        self.assertEqual(upgraded.db.execute("PRAGMA user_version").fetchone()[0], 2)
+        self.assertEqual(upgraded.db.execute("PRAGMA user_version").fetchone()[0], 3)
 
     def test_stale_edits_cannot_overwrite_event(self):
         store = self.window.store
-        store.save_event("이전", "", "2026-12-16", "10:00")
+        store.save_event("이전", "", "2026-12-16")
         original, = store.events_on("2026-12-16")
-        store.save_event("최신", "", "2026-12-17", "14:30", original)
+        store.save_event("최신", "", "2026-12-17", original)
         with self.assertRaises(sqlite3.DatabaseError):
             store.delete_event(original)
         with self.assertRaises(sqlite3.DatabaseError):
-            store.save_event("충돌", "", "2026-12-16", "10:00", original)
+            store.save_event("충돌", "", "2026-12-16", original)

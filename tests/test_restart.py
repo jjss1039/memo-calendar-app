@@ -37,9 +37,9 @@ assert window.close()
     def test_moved_event_visible_only_on_new_date_after_relaunch(self):
         write = """
 store = window.store
-store.save_event("보고서 준비", "", "2026-12-15", "10:00")
+store.save_event("보고서 준비", "", "2026-12-15")
 event, = store.events_on("2026-12-15")
-store.save_event("보고서 제출", "표 확인\\n최종본", "2026-12-16", "14:30", event)
+store.save_event("보고서 제출", "표 확인\\n최종본", "2026-12-16", event)
 assert window.close()
 """
         read = """
@@ -49,9 +49,10 @@ agenda = window.agenda
 agenda.calendar.setSelectedDate(QDate(2026, 12, 15))
 assert agenda.list.count() == 0
 agenda.calendar.setSelectedDate(QDate(2026, 12, 16))
+assert agenda.calendar.dateTextFormat(QDate(2026, 12, 16)).fontUnderline()
 assert agenda.list.count() == 1
 item = agenda.list.item(0)
-assert item.text() == "14:30    보고서 제출"
+assert item.text() == "보고서 제출"
 assert item.data(Qt.ItemDataRole.UserRole)["description"] == "표 확인\\n최종본"
 assert window.close()
 """
