@@ -3,7 +3,7 @@ import sqlite3
 
 from PySide6.QtWidgets import QApplication, QMessageBox
 
-from .window import MainWindow
+from note_calendar.window import MainWindow
 
 
 def main() -> int:
