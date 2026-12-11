@@ -3,8 +3,8 @@
 import sqlite3
 from pathlib import Path
 
-from PySide6.QtCore import QLocale, QSize, Qt, QTimer, QSignalBlocker
-from PySide6.QtGui import QColor, QGuiApplication, QIcon, QPixmap
+from PySide6.QtCore import QLocale, QSize, Qt, QTimer, QSignalBlocker, Signal
+from PySide6.QtGui import QColor, QContextMenuEvent, QGuiApplication, QIcon, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView, QButtonGroup, QCalendarWidget, QColorDialog, QComboBox, QInputDialog, QFrame, QHBoxLayout,
     QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMessageBox, QPlainTextEdit,
@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (
 )
 
 from .storage import Store
-from .agenda import DayAgenda
+from .agenda import DayAgenda, EventDialog
 from .theme import CARD_HEIGHT, STYLESHEET
 
 
@@ -29,6 +29,23 @@ def button(text: str, name: str, role: str) -> QPushButton:
     widget.setProperty("role", role)
     widget.setCursor(Qt.CursorShape.PointingHandCursor)
     return widget
+
+
+class MemoBody(QPlainTextEdit):
+    schedule_requested = Signal(str)
+
+    def contextMenuEvent(self, event):
+        cursor = self.textCursor()
+        text = cursor.selectedText().replace("\u2029", "\n")
+        inside = cursor.selectionStart() <= self.cursorForPosition(event.pos()).position() < cursor.selectionEnd()
+        menu = self.createStandardContextMenu()
+        menu.addSeparator()
+        add = menu.addAction("캘린더 일정에 추가")
+        add.setEnabled(bool(text.strip()) and (inside or event.reason() == QContextMenuEvent.Keyboard))
+        chosen = menu.exec(event.globalPos())
+        menu.deleteLater()
+        if chosen is add:
+            self.schedule_requested.emit(text)
 
 
 class CardLine(QLabel):
@@ -190,7 +207,8 @@ class MainWindow(QMainWindow):
         self.title_input.setAccessibleName("메모 제목")
         self.title_input.setPlaceholderText("메모 제목")
         layout.addWidget(self.title_input)
-        self.body_input = QPlainTextEdit()
+        self.body_input = MemoBody()
+        self.body_input.schedule_requested.connect(self.schedule_selection)
         self.body_input.setObjectName("editorBody")
         self.body_input.setProperty("role", "EditorBody")
         self.body_input.setAccessibleName("메모 본문")
@@ -297,6 +315,17 @@ class MainWindow(QMainWindow):
                 self.notes_button.setChecked(True)
                 return False
         return True
+
+    def schedule_selection(self, text):
+        if not self.flush_editor():
+            return
+        dialog = EventDialog(self.store, self.agenda.calendar.selectedDate(), None, self,
+                             source_note_id=self.note_id, selection=text)
+        if dialog.exec() == EventDialog.Accepted:
+            self.agenda.refresh()
+            self.status.setText(f"{dialog.day.text().strip()} 일정에 추가했습니다.")
+        dialog.deleteLater()
+        self.body_input.setFocus()
 
     def delete_note(self):
         if QMessageBox.question(self, "메모 삭제", "이 메모를 삭제할까요?",
