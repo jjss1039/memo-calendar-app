@@ -1,0 +1,170 @@
+"""본문을 변경하지 않고 선택한 문단을 접는 메모 편집기."""
+
+from dataclasses import dataclass
+
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QContextMenuEvent, QTextCursor
+from PySide6.QtWidgets import QPlainTextEdit, QToolButton
+
+
+@dataclass
+class Fold:
+    first: QTextCursor
+    last: QTextCursor
+    closed: bool
+    button: QToolButton
+
+
+class MemoBody(QPlainTextEdit):
+    schedule_requested = Signal(str)
+    folds_changed = Signal()
+    margin = 26
+
+    def __init__(self):
+        super().__init__()
+        self.regions = []
+        self.setViewportMargins(self.margin, 0, 0, 0)
+        self.updateRequest.connect(self.place_buttons)
+        self.textChanged.connect(self.layout_folds)
+        self.cursorPositionChanged.connect(self.reveal_cursor)
+
+    def selected_lines(self):
+        cursor = self.textCursor()
+        doc = self.document()
+        first = doc.findBlock(cursor.selectionStart()).blockNumber()
+        last = doc.findBlock(max(cursor.selectionStart(), cursor.selectionEnd()-1)).blockNumber()
+        return first, last
+
+    def fold_selection(self):
+        first, last = self.selected_lines()
+        if not self.can_fold(first, last):
+            return
+        self.setTextCursor(QTextCursor(self.document().findBlockByNumber(first)))
+        self.add_region(first, last, True)
+        self.layout_folds()
+        self.folds_changed.emit()
+
+    def can_fold(self, first, last):
+        if first >= last:
+            return False
+        for region in self.regions:
+            start, end = region.first.blockNumber(), region.last.blockNumber()
+            if last < start or end < first:
+                continue
+            if not (start < first <= last <= end or first < start <= end <= last):
+                return False
+        return True
+
+    def add_region(self, first, last, closed):
+        doc = self.document()
+        button = QToolButton(self)
+        region = Fold(QTextCursor(doc.findBlockByNumber(first)), QTextCursor(doc.findBlockByNumber(last)),
+                      bool(closed), button)
+        self.regions.append(region)
+        button.clicked.connect(lambda: self.toggle(region))
+
+    def toggle(self, region):
+        region.closed = not region.closed
+        if region.closed:
+            self.setTextCursor(QTextCursor(region.first.block()))
+        self.layout_folds()
+        self.folds_changed.emit()
+
+    def reveal_cursor(self):
+        block = self.textCursor().block()
+        if not block.isVisible():
+            for region in self.regions:
+                if region.closed and region.first.blockNumber() < block.blockNumber() <= region.last.blockNumber():
+                    region.closed = False
+            self.layout_folds()
+            self.folds_changed.emit()
+
+    def keyPressEvent(self, event):
+        cursor = self.textCursor()
+        if not cursor.hasSelection() and event.key() in (Qt.Key_Backspace, Qt.Key_Delete):
+            current = cursor.block()
+            if event.key() == Qt.Key_Delete and cursor.atBlockEnd():
+                neighbor = current.next()
+            elif event.key() == Qt.Key_Backspace and cursor.atBlockStart():
+                neighbor = current.previous()
+            else:
+                neighbor = current
+            if neighbor.isValid() and not neighbor.isVisible():
+                for region in self.regions:
+                    if region.first.blockNumber() < neighbor.blockNumber() <= region.last.blockNumber():
+                        region.closed = False
+                self.layout_folds()
+                self.folds_changed.emit()
+                return
+        super().keyPressEvent(event)
+
+    def set_note(self, body, ranges):
+        for region in self.regions:
+            region.button.hide()
+            region.button.deleteLater()
+        self.regions.clear()
+        self.setPlainText(body)
+        for first, last, closed in ranges:
+            if 0 <= first < last < self.blockCount() and self.can_fold(first, last):
+                self.add_region(first, last, closed)
+        self.layout_folds()
+
+    def fold_ranges(self):
+        return [(r.first.blockNumber(), r.last.blockNumber(), r.closed) for r in self.regions]
+
+    def layout_folds(self):
+        if not self.regions:
+            return
+        hidden = set()
+        starts = set()
+        for region in self.regions[:]:
+            first, last = region.first.blockNumber(), region.last.blockNumber()
+            if first >= last or first in starts:
+                region.button.hide()
+                region.button.deleteLater()
+                self.regions.remove(region)
+                continue
+            starts.add(first)
+            if region.closed:
+                hidden.update(range(first + 1, last + 1))
+            region.button.setText("V" if region.closed else "〉")
+            region.button.setAccessibleName("단락 펼치기" if region.closed else "단락 접기")
+            region.button.setToolTip(region.button.accessibleName())
+        doc = self.document()
+        block = doc.begin()
+        while block.isValid():
+            visible = block.blockNumber() not in hidden
+            if visible != block.isVisible():
+                block.setVisible(visible)
+                block.setLineCount(1 if visible else 0)
+                doc.markContentsDirty(block.position(), block.length())
+            block = block.next()
+        doc.documentLayout().documentSizeChanged.emit(doc.documentLayout().documentSize())
+        self.viewport().update()
+        self.place_buttons()
+
+    def place_buttons(self):
+        view = self.viewport().geometry()
+        height = self.fontMetrics().height()
+        for region in self.regions:
+            top = round(self.blockBoundingGeometry(region.first.block()).translated(self.contentOffset()).top())
+            region.button.setGeometry(view.left()-self.margin, view.top()+top, self.margin, height)
+            region.button.setVisible(region.first.block().isVisible() and -height < top < view.height())
+
+    def contextMenuEvent(self, event):
+        cursor = self.textCursor()
+        text = cursor.selectedText().replace("\u2029", "\n")
+        inside = cursor.selectionStart() <= self.cursorForPosition(event.pos()).position() < cursor.selectionEnd()
+        selected = cursor.hasSelection() and (inside or event.reason() == QContextMenuEvent.Keyboard)
+        menu = self.createStandardContextMenu()
+        menu.addSeparator()
+        fold = menu.addAction("접기")
+        fold.setEnabled(selected and self.can_fold(*self.selected_lines()))
+        add = menu.addAction("캘린더 일정에 추가")
+        add.setEnabled(selected and bool(text.strip()))
+        chosen = menu.exec(event.globalPos())
+        menu.deleteLater()
+        if chosen is fold:
+            self.fold_selection()
+        elif chosen is add:
+            self.schedule_requested.emit(text)

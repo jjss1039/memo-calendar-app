@@ -3,14 +3,15 @@
 import sqlite3
 from pathlib import Path
 
-from PySide6.QtCore import QLocale, QSize, Qt, QTimer, QSignalBlocker, Signal
-from PySide6.QtGui import QColor, QContextMenuEvent, QGuiApplication, QIcon, QPixmap
+from PySide6.QtCore import QLocale, QSize, Qt, QTimer, QSignalBlocker
+from PySide6.QtGui import QColor, QGuiApplication, QIcon, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView, QButtonGroup, QCalendarWidget, QColorDialog, QComboBox, QInputDialog, QFrame, QHBoxLayout,
-    QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMessageBox, QPlainTextEdit,
+    QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMessageBox,
     QPushButton, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget,
 )
 
+from .folding import MemoBody
 from .storage import Store
 from .agenda import DayAgenda, EventDialog
 from .theme import CARD_HEIGHT, STYLESHEET
@@ -29,23 +30,6 @@ def button(text: str, name: str, role: str) -> QPushButton:
     widget.setProperty("role", role)
     widget.setCursor(Qt.CursorShape.PointingHandCursor)
     return widget
-
-
-class MemoBody(QPlainTextEdit):
-    schedule_requested = Signal(str)
-
-    def contextMenuEvent(self, event):
-        cursor = self.textCursor()
-        text = cursor.selectedText().replace("\u2029", "\n")
-        inside = cursor.selectionStart() <= self.cursorForPosition(event.pos()).position() < cursor.selectionEnd()
-        menu = self.createStandardContextMenu()
-        menu.addSeparator()
-        add = menu.addAction("캘린더 일정에 추가")
-        add.setEnabled(bool(text.strip()) and (inside or event.reason() == QContextMenuEvent.Keyboard))
-        chosen = menu.exec(event.globalPos())
-        menu.deleteLater()
-        if chosen is add:
-            self.schedule_requested.emit(text)
 
 
 class CardLine(QLabel):
@@ -123,6 +107,7 @@ class MainWindow(QMainWindow):
         self.setStyleSheet(STYLESHEET)
         self.title_input.textChanged.connect(self.changed)
         self.body_input.textChanged.connect(self.changed)
+        self.body_input.folds_changed.connect(self.changed)
         self.show_library()
 
     def build_navigation(self) -> QWidget:
@@ -274,11 +259,12 @@ class MainWindow(QMainWindow):
         category_id = note["category_id"] if note else self.filter_combo.currentData()
         try:
             self.load_categories(self.category_combo, category_id)
+            ranges = self.store.fold_ranges(self.note_id, self.revision) if note else []
         except sqlite3.Error as error:
             self.status.setText(f"카테고리 열기 실패 · {error}")
             return
         self.title_input.setText(note["title"] if note else "")
-        self.body_input.setPlainText(note["body"] if note else "")
+        self.body_input.set_note(note["body"] if note else "", ranges)
         self.delete_button.setEnabled(note is not None)
         self.pages.setCurrentWidget(self.editor)
         self.title_input.setFocus()
@@ -301,7 +287,8 @@ class MainWindow(QMainWindow):
             return True
         try:
             self.note_id, self.revision = self.store.save(
-                self.note_id, self.revision, title, body, self.category_combo.currentData())
+                self.note_id, self.revision, title, body, self.category_combo.currentData(),
+                folds=self.body_input.fold_ranges())
         except sqlite3.Error as error:
             self.status.setText(f"저장 실패 · {error}")
             return False
