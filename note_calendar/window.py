@@ -117,6 +117,7 @@ class MainWindow(QMainWindow):
         self.status = label("", "StatusLabel")
         self.status.setContentsMargins(26, 6, 16, 12)
         self.status.setWordWrap(True)
+        self.status.installEventFilter(self.agenda)
         layout.addWidget(self.status)
         self.setCentralWidget(root)
         self.setStyleSheet(STYLESHEET)
@@ -226,6 +227,7 @@ class MainWindow(QMainWindow):
         calendar.setVerticalHeaderFormat(QCalendarWidget.VerticalHeaderFormat.NoVerticalHeader)
         layout.addWidget(calendar, 1)
         self.agenda = DayAgenda(self.store, calendar)
+        page.installEventFilter(self.agenda)
         layout.addWidget(self.agenda, 1)
         return page
 
@@ -369,7 +371,7 @@ class MainWindow(QMainWindow):
     def show_calendar(self):
         if self.flush_editor():
             self.pages.setCurrentWidget(self.calendar_page)
-            self.agenda.refresh()
+            self.agenda.show_month()
             self.calendar_button.setChecked(True)
             self.status.clear()
 

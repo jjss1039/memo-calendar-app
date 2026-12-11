@@ -2,11 +2,11 @@
 
 import sqlite3
 
-from PySide6.QtCore import QDate, Qt
+from PySide6.QtCore import QDate, QEvent, Qt
 from PySide6.QtWidgets import (
     QCalendarWidget, QMenu, QWidgetAction, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QLabel,
-    QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QPlainTextEdit,
-    QPushButton, QVBoxLayout, QWidget,
+    QLineEdit, QListView, QListWidget, QListWidgetItem, QMessageBox, QPlainTextEdit,
+    QPushButton, QStyledItemDelegate, QStyleOptionViewItem, QVBoxLayout, QWidget,
 )
 
 
@@ -76,12 +76,25 @@ class EventDialog(QDialog):
         self.accept()
 
 
+class AgendaRowDelegate(QStyledItemDelegate):
+    """Measure rows against the viewport so Qt can elide or wrap their text."""
+
+    def sizeHint(self, option, index):
+        measured = QStyleOptionViewItem(option)
+        width = self.parent().viewport().width()
+        measured.rect.setWidth(width)
+        size = super().sizeHint(measured, index)
+        size.setWidth(width)
+        return size
+
+
 class DayAgenda(QWidget):
     def __init__(self, store, calendar):
         super().__init__()
         self.store = store
         self.calendar = calendar
         self.marked_days = set()
+        self.day_detail = False
         calendar.setDateRange(QDate(1, 1, 1), QDate(9999, 12, 31))
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -96,7 +109,13 @@ class DayAgenda(QWidget):
             header.addWidget(button)
         layout.addLayout(header)
         self.list = QListWidget()
-        self.list.setAccessibleName("선택 날짜의 일정")
+        self.list.setObjectName("AgendaList")
+        self.list.setItemDelegate(AgendaRowDelegate(self.list))
+        self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.list.setVerticalScrollMode(QListView.ScrollPerPixel)
+        self.list.setResizeMode(QListView.Adjust)
+        self.list.viewport().installEventFilter(self)
+        self.installEventFilter(self)
         layout.addWidget(self.list)
         self.add.clicked.connect(lambda: self.open_dialog(None))
         self.edit.clicked.connect(self.edit_selected)
@@ -104,18 +123,45 @@ class DayAgenda(QWidget):
         self.remove.clicked.connect(self.delete_selected)
         self.list.currentRowChanged.connect(self.update_buttons)
         calendar.selectionChanged.connect(self.refresh)
+        calendar.clicked.connect(self.show_day)
+        calendar.activated.connect(self.show_day)
         calendar.currentPageChanged.connect(self.follow_month)
 
     def follow_month(self, year, month):
+        self.day_detail = False
         selected = self.calendar.selectedDate()
         if (selected.year(), selected.month()) != (year, month):
             self.calendar.setSelectedDate(QDate(year, month, 1))
+        self.refresh()
+
+    def show_month(self):
+        self.day_detail = False
+        self.refresh()
+
+    def show_day(self):
+        self.day_detail = True
+        self.refresh()
+
+    def eventFilter(self, watched, event):
+        if (event.type() == QEvent.MouseButtonPress and event.button() == Qt.LeftButton
+                and self.day_detail and self.isVisible()):
+            point = event.position().toPoint()
+            if watched is self.list.viewport():
+                blank = self.list.itemAt(point) is None
+            else:
+                blank = watched.childAt(point) is None
+            if blank:
+                self.show_month()
+                return True
+        return super().eventFilter(watched, event)
 
     def refresh(self, select_id=None):
         self.list.clear()
         day = self.calendar.selectedDate().toString(Qt.DateFormat.ISODate)
+        year, month = self.calendar.yearShown(), self.calendar.monthShown()
         try:
-            events = self.store.events_on(day)
+            events = (self.store.events_on(day) if self.day_detail
+                      else self.store.events_in_month(year, month))
             days = self.store.event_days()
             for changed in self.marked_days ^ days:
                 date = QDate.fromString(changed, Qt.DateFormat.ISODate)
@@ -127,9 +173,19 @@ class DayAgenda(QWidget):
             self.heading.setText(f"조회 실패 · {error}")
             self.update_buttons()
             return
-        self.heading.setText(f"{day} · 일정 {len(events)}개")
+        period = day if self.day_detail else f"{year}년 {month}월"
+        self.heading.setText(f"{period} · 일정 {len(events)}개")
+        self.list.setAccessibleName(self.heading.text())
+        self.list.setWordWrap(self.day_detail)
+        self.list.setTextElideMode(Qt.ElideNone if self.day_detail else Qt.ElideRight)
         for event in events:
-            item = QListWidgetItem(event["title"], self.list)
+            title, description = event["title"], event["description"]
+            if self.day_detail:
+                text = f"{title}\n{description}" if description else title
+            else:
+                preview = " ".join(description.splitlines())
+                text = f"{event['event_date']}    {title}    {preview}".rstrip()
+            item = QListWidgetItem(text, self.list)
             item.setData(Qt.ItemDataRole.UserRole, dict(event))
             if event["id"] == select_id:
                 self.list.setCurrentItem(item)
@@ -146,9 +202,13 @@ class DayAgenda(QWidget):
             self.open_dialog(item.data(Qt.ItemDataRole.UserRole))
 
     def open_dialog(self, original):
-        dialog = EventDialog(self.store, self.calendar.selectedDate(), original, self)
+        day = (QDate.fromString(original["event_date"], Qt.ISODate) if original
+               else self.calendar.selectedDate())
+        dialog = EventDialog(self.store, day, original, self)
         if dialog.exec() == QDialog.Accepted:
+            detail = self.day_detail
             self.calendar.setSelectedDate(QDate.fromString(dialog.day.text().strip(), Qt.DateFormat.ISODate))
+            self.day_detail = detail
             self.refresh(dialog.event_id)
         else:
             self.refresh(original["id"] if original else None)

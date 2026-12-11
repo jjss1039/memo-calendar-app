@@ -42,6 +42,18 @@ QWidget#TopBar {
 QLabel {
     background: transparent;
 }
+QListWidget#AgendaList {
+    background: $canvas;
+    border: 1px solid $line;
+}
+QListWidget#AgendaList::item {
+    background: $surface;
+    padding: 5px;
+}
+QListWidget#AgendaList::item:selected {
+    background: $tint;
+    color: $text;
+}
 QLabel#Brand {
     font-size: 20px;
     font-weight: bold;

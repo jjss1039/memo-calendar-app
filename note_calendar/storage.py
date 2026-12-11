@@ -75,6 +75,11 @@ class Store:
         return self.db.execute("""SELECT * FROM events WHERE event_date=?
             ORDER BY id""", (day,)).fetchall()
 
+    def events_in_month(self, year, month):
+        prefix = f"{year:04d}-{month:02d}-"
+        return self.db.execute("""SELECT * FROM events WHERE event_date BETWEEN ? AND ?
+            ORDER BY event_date, id""", (prefix + "01", prefix + "31")).fetchall()
+
     def event_days(self):
         return {row[0] for row in self.db.execute("SELECT DISTINCT event_date FROM events")}
 
