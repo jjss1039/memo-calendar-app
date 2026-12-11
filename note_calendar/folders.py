@@ -6,20 +6,51 @@ from PySide6.QtWidgets import QListWidget
 
 
 class NoteList(QListWidget):
-    mime_type = "application/x-notecalendar-note-id"
+    mime_type = "application/x-notecalendar-card"
 
     kind_role = Qt.UserRole + 1
-    move_requested = Signal(int, object)
+    move_requested = Signal(str, int, object)
+    open_requested = Signal(object)
+
+    def mouseDoubleClickEvent(self, event):
+        item = self.itemAt(event.position().toPoint())
+        if event.button() == Qt.LeftButton and item is not None:
+            event.accept()
+            self.open_requested.emit(item)
+            return
+        super().mouseDoubleClickEvent(event)
+
+    def keyPressEvent(self, event):
+        if event.key() in (Qt.Key_Return, Qt.Key_Enter) and self.currentItem():
+            self.open_requested.emit(self.currentItem())
+            return
+        super().keyPressEvent(event)
+
+    def mousePressEvent(self, event):
+        self.press_point = event.position().toPoint()
+        super().mousePressEvent(event)
 
     def startDrag(self, supported_actions):
         item = self.currentItem()
-        if item is None or item.data(self.kind_role) != "note":
+        if item is None or item.data(self.kind_role) == "parent":
             return
+        kind, key = item.data(self.kind_role), item.data(Qt.UserRole)["id"]
         mime = QMimeData()
-        mime.setData(self.mime_type, str(item.data(Qt.UserRole)["id"]).encode("ascii"))
+        mime.setData(self.mime_type, f"{kind}:{key}".encode("ascii"))
         drag = QDrag(self)
         drag.setMimeData(mime)
+        card = self.itemWidget(item).grab()
+        ghost = QPixmap(card.size())
+        ghost.setDevicePixelRatio(card.devicePixelRatio())
+        ghost.fill(Qt.transparent)
+        with QPainter(ghost) as painter:
+            painter.setOpacity(0.55)
+            painter.drawPixmap(0, 0, card)
+        drag.setPixmap(ghost)
+        rect = self.visualItemRect(item)
+        drag.setHotSpot(getattr(self, "press_point", rect.center()) - rect.topLeft())
         drag.exec(Qt.MoveAction)
+        drag.deleteLater()
 
     @staticmethod
     def folder_icon():
@@ -57,16 +88,26 @@ class NoteList(QListWidget):
         else:
             event.ignore()
 
-    def dragMoveEvent(self, event):
+    def drop_target(self, event):
         target = self.itemAt(event.position().toPoint())
-        if self.accepts(event) and target and target.data(self.kind_role) in ("folder", "parent"):
-            event.acceptProposedAction()
-        else:
+        if not self.accepts(event) or not target or target.data(self.kind_role) == "note":
+            return None
+        kind, key = bytes(event.mimeData().data(self.mime_type)).decode("ascii").split(":")
+        destination = target.data(Qt.UserRole)["id"]
+        if kind == "folder" and int(key) == destination:
+            return None
+        return kind, int(key), destination
+
+    def dragMoveEvent(self, event):
+        if self.drop_target(event) is None:
             event.ignore()
+        else:
+            event.acceptProposedAction()
 
     def dropEvent(self, event):
-        target = self.itemAt(event.position().toPoint())
-        if self.accepts(event) and target and target.data(self.kind_role) in ("folder", "parent"):
-            note_id = int(bytes(event.mimeData().data(NoteList.mime_type)))
-            event.acceptProposedAction()
-            self.move_requested.emit(note_id, target.data(Qt.UserRole)["id"])
+        move = self.drop_target(event)
+        if move is None:
+            event.ignore()
+            return
+        event.acceptProposedAction()
+        self.move_requested.emit(*move)

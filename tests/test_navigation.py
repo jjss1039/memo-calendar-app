@@ -64,7 +64,10 @@ class NavigationTests(unittest.TestCase):
         viewport = self.notes.viewport()
         point = bounds.center()
         target = viewport.childAt(point) or viewport
-        QTest.mouseClick(target, Qt.MouseButton.LeftButton, pos=target.mapFrom(viewport, point))
+        QTest.mouseClick(target, Qt.LeftButton, pos=target.mapFrom(viewport, point))
+        self.assertIs(self.window.pages.currentWidget(), self.window.library)
+        self.assertIs(self.notes.currentItem(), item)
+        QTest.mouseDClick(target, Qt.LeftButton, pos=target.mapFrom(viewport, point))
         self.app.processEvents()
 
     def assert_page(self, visible_widget):
@@ -93,6 +96,30 @@ class NavigationTests(unittest.TestCase):
         self.click_button("navCalendar")
         self.assert_page(self.calendar)
         self.click_button("navNotes")
+        self.assert_page(self.notes)
+
+    def test_history_waits_for_autosave_and_skips_deleted_note(self):
+        w = self.window
+        self.open_card(self.notes.item(0))
+        original_id = w.note_id
+        self.commit_text(self.title, "저장")
+        old_index = w.history_index
+        lock = sqlite3.connect(self.db_path)
+        try:
+            lock.execute("BEGIN IMMEDIATE")
+            QTest.mouseClick(self.body.viewport(), Qt.BackButton)
+            self.assertEqual(w.history_index, old_index)
+            self.assert_page(self.title)
+            self.assertTrue(w.dirty)
+        finally:
+            lock.close()
+        QTest.mouseClick(self.body.viewport(), Qt.BackButton)
+        self.assert_page(self.notes)
+        QTest.mouseClick(self.notes.viewport(), Qt.ForwardButton)
+        self.assertEqual(w.note_id, original_id)
+        self.click_button("navCalendar")
+        w.store.delete(original_id, w.revision)
+        QTest.mouseClick(self.calendar, Qt.BackButton)
         self.assert_page(self.notes)
 
     def test_open_existing_card_then_return_to_list(self):

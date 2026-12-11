@@ -125,7 +125,7 @@ class OrganizerTests(unittest.TestCase):
         note = next(n for n in w.drafts if n["title"] == "3")
         w.open_editor(note)
         w.show_library()
-        QTest.mouseClick(w.recent, Qt.LeftButton, pos=w.recent.tabRect(0).center())
+        QTest.mouseDClick(w.recent, Qt.LeftButton, pos=w.recent.tabRect(0).center())
         self.assertIs(w.pages.currentWidget(), w.editor)
         self.assertEqual(w.title_input.text(), "3")
 
@@ -171,11 +171,11 @@ class OrganizerTests(unittest.TestCase):
         original = w.drafts[0]
         with patch.object(QInputDialog, "getText", return_value=("과제", True)):
             w.folder_dialog(None)
-        folder = w.folder_id
-        self.assertEqual(w.drafts, [])
+        self.assertIsNone(w.folder_id)
+        self.assertEqual(len(w.drafts), 2)
+        folder = w.note_list.item(0).data(Qt.UserRole)
         with patch.object(QInputDialog, "getText", return_value=("프로젝트", True)):
             w.folder_dialog(folder)
-        w.open_card(w.note_list.item(0))
         target = w.note_list.item(0)
         self.assertEqual(target.data(Qt.UserRole)["name"], "프로젝트")
         # Replace the OS drag loop. Deliver the card's actual MIME payload through
@@ -232,12 +232,12 @@ class OrganizerTests(unittest.TestCase):
             def choose():
                 menu = self.app.activePopupWidget()
                 menus.extend(a.text() for a in menu.actions())
-                menu.setActiveAction(menu.actions()[0])
+                menu.setActiveAction(menu.actions()[-1])
                 QTest.keyClick(menu, Qt.Key_Return)
             QTimer.singleShot(0, choose)
             with patch.object(QMessageBox, "question", return_value=answer):
                 w.card_menu(w.note_list.visualItemRect(item).center())
-            self.assertEqual(menus, ["삭제"])
+            self.assertEqual(menus, ["이름 변경", "삭제"])
         delete_at(0, QMessageBox.No)
         self.assertEqual(len(w.store.folders()), 1)
         delete_at(0, QMessageBox.Yes)
@@ -288,3 +288,115 @@ class OrganizerTests(unittest.TestCase):
         self.stop()
         self.start()
         self.assertTrue(self.win.sort_button.menu().actions()[0].isChecked())
+
+    def test_nested_folder_drag_ghost_rename_and_up(self):
+        w = self.win
+        parent = w.store.name_folder("상위")
+        source_id = w.store.name_folder("옮길 폴더")
+        child_id = w.store.name_folder("하위", parent_id=source_id)
+        w.store.save(None, None, "폴더 속 메모", "본문", folder_id=source_id)
+        w.show_library()
+        grid = w.note_list
+
+        def find(kind, key):
+            return next(grid.item(i) for i in range(grid.count())
+                        if grid.item(i).data(grid.kind_role) == kind
+                        and grid.item(i).data(Qt.UserRole)["id"] == key)
+
+        def drag_to(destination):
+            source = find("folder", source_id)
+            start = grid.visualItemRect(source).center()
+            end = grid.visualItemRect(destination).center()
+            received = []
+            def deliver(drag, actions):
+                image = drag.pixmap().toImage()
+                self.assertFalse(image.isNull())
+                # Even opaque icon pixels must become translucent in the drag image.
+                maximum = max(image.pixelColor(x, y).alpha() for x in range(0, image.width(), 4)
+                              for y in range(0, image.height(), 4))
+                self.assertTrue(100 <= maximum <= 150)
+                self.assertTrue(grid.visualItemRect(source).translated(-grid.visualItemRect(source).topLeft())
+                                .contains(drag.hotSpot()))
+                for event_type in (QDragEnterEvent, QDragMoveEvent, QDropEvent):
+                    class LocalEvent(event_type):
+                        def source(self):
+                            return grid
+                    event = LocalEvent(QPointF(end), actions, drag.mimeData(), Qt.LeftButton, Qt.NoModifier)
+                    QApplication.sendEvent(grid.viewport(), event)
+                    received.append(event.isAccepted())
+                return Qt.MoveAction
+            with patch.object(QDrag, "exec", new=deliver):
+                QTest.mousePress(grid.viewport(), Qt.LeftButton, pos=start)
+                QTest.mouseMove(grid.viewport(), start + QPoint(32, 0))
+                QTest.mouseRelease(grid.viewport(), Qt.LeftButton, pos=start + QPoint(32, 0))
+            self.assertEqual(received, [True, True, True])
+
+        drag_to(find("folder", parent))
+        self.assertEqual(w.store.folder(source_id)["parent_id"], parent)
+        w.open_card(find("folder", parent))
+        w.open_card(find("folder", source_id))
+        with patch.object(QInputDialog, "getText", return_value=("추가", True)):
+            w.new_folder.click()
+        self.assertEqual(w.folder_id, source_id)
+        self.assertEqual([grid.item(i).data(grid.kind_role) for i in range(grid.count())],
+                         ["parent", "folder", "folder", "note"])
+        target = find("folder", child_id)
+        def rename():
+            menu = self.app.activePopupWidget()
+            menu.setActiveAction(next(action for action in menu.actions() if action.text() == "이름 변경"))
+            QTest.keyClick(menu, Qt.Key_Return)
+        QTimer.singleShot(0, rename)
+        with patch.object(QInputDialog, "getText", return_value=("새 이름", True)):
+            w.card_menu(grid.visualItemRect(target).center())
+        self.assertEqual(w.store.folder(child_id)["name"], "새 이름")
+        w.open_card(find("parent", parent))
+        drag_to(find("parent", None))
+        self.assertIsNone(w.store.folder(source_id)["parent_id"])
+        self.assertEqual(w.store.folder(child_id)["parent_id"], source_id)
+        self.assertEqual(w.store.notes(source_id)[0]["body"], "본문")
+
+    def test_side_buttons_replay_history_and_discard_forward_branch(self):
+        w = self.win
+        folder = w.store.name_folder("수업")
+        w.show_library()
+        w.open_card(w.note_list.item(0))
+        w.open_editor(None)
+        w.body_input.setPlainText("저장 직전")
+        QTest.mouseClick(w.body_input.viewport(), Qt.BackButton)
+        self.assertIs(w.pages.currentWidget(), w.library)
+        self.assertEqual(w.folder_id, folder)
+        note_id = w.drafts[0]["id"]
+        QTest.mouseClick(w.note_list.viewport(), Qt.ForwardButton)
+        self.assertIs(w.pages.currentWidget(), w.editor)
+        self.assertEqual(w.note_id, note_id)
+        self.assertEqual(w.body_input.toPlainText(), "저장 직전")
+        w.calendar_button.click()
+        QTest.mouseClick(w.calendar_page, Qt.BackButton)
+        self.assertIs(w.pages.currentWidget(), w.editor)
+        QTest.mouseClick(w.body_input.viewport(), Qt.BackButton)
+        QTest.mouseClick(w.note_list.viewport(), Qt.BackButton)
+        self.assertIsNone(w.folder_id)
+        QTest.mouseClick(w.note_list.viewport(), Qt.ForwardButton)
+        self.assertEqual(w.folder_id, folder)
+        w.calendar_button.click()
+        QTest.mouseClick(w.calendar_page, Qt.ForwardButton)
+        self.assertIs(w.pages.currentWidget(), w.calendar_page)
+        QTest.mouseClick(w.calendar_page, Qt.BackButton)
+        self.assertIs(w.pages.currentWidget(), w.library)
+        self.assertEqual(w.folder_id, folder)
+
+    def test_rename_note_from_menu_keeps_body_and_folds(self):
+        w = self.win
+        key, revision = w.store.save(None, None, "처음", "한 줄\n다음 줄", folds=[(0, 1, True)])
+        w.show_library()
+        item = w.note_list.item(0)
+        def choose():
+            menu = self.app.activePopupWidget()
+            menu.setActiveAction(next(a for a in menu.actions() if a.text() == "이름 변경"))
+            QTest.keyClick(menu, Qt.Key_Return)
+        QTimer.singleShot(0, choose)
+        with patch.object(QInputDialog, "getText", return_value=("바꾼 제목", True)):
+            w.card_menu(w.note_list.visualItemRect(item).center())
+        saved = w.store.note(key)
+        self.assertEqual((saved["title"], saved["body"]), ("바꾼 제목", "한 줄\n다음 줄"))
+        self.assertEqual(tuple(w.store.fold_ranges(key, revision + 1)[0]), (0, 1, 1))
