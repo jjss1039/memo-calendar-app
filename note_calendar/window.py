@@ -7,7 +7,7 @@ from PySide6.QtCore import QLocale, QSize, Qt, QTimer, QSignalBlocker
 from PySide6.QtGui import QColor, QGuiApplication, QIcon, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView, QButtonGroup, QCalendarWidget, QColorDialog, QComboBox, QInputDialog, QFrame, QHBoxLayout,
-    QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMessageBox,
+    QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMessageBox, QTabBar,
     QPushButton, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget,
 )
 
@@ -149,6 +149,15 @@ class MainWindow(QMainWindow):
         new_note.clicked.connect(lambda: self.open_editor(None))
         header.addWidget(new_note)
         layout.addLayout(header)
+        self.recent = QTabBar()
+        self.recent.setAccessibleName("최근 메모")
+        self.recent.setTabsClosable(True)
+        self.recent.setExpanding(False)
+        self.recent.setElideMode(Qt.ElideRight)
+        self.recent.setUsesScrollButtons(True)
+        self.recent.tabBarClicked.connect(self.open_recent)
+        self.recent.tabCloseRequested.connect(self.close_recent)
+        layout.addWidget(self.recent)
         self.filter_combo = QComboBox()
         self.filter_combo.setAccessibleName("목록 카테고리 필터")
         self.filter_combo.currentIndexChanged.connect(self.show_library)
@@ -164,6 +173,34 @@ class MainWindow(QMainWindow):
         self.note_list.itemActivated.connect(self.open_card)
         layout.addWidget(self.note_list)
         return page
+
+    def load_organizer(self):
+        while self.recent.count():
+            self.recent.removeTab(0)
+        for note in self.store.recent_notes():
+            title = note["title"].strip() or "제목 없는 메모"
+            tab = self.recent.addTab(title.replace("&", "&&"))
+            self.recent.setTabData(tab, note["id"])
+            self.recent.setTabToolTip(tab, title)
+        self.recent.setVisible(self.recent.count() > 0)
+
+    def open_recent(self, index):
+        if index >= 0:
+            try:
+                for note in self.store.recent_notes():
+                    if note["id"] == self.recent.tabData(index):
+                        self.open_editor(note)
+                        return
+                self.show_library()
+            except sqlite3.Error as error:
+                self.status.setText(str(error))
+
+    def close_recent(self, index):
+        try:
+            self.store.forget(self.recent.tabData(index))
+            self.load_organizer()
+        except sqlite3.Error as error:
+            self.status.setText(str(error))
 
     def build_editor(self) -> QWidget:
         page, layout = self.page_layout()
@@ -260,6 +297,8 @@ class MainWindow(QMainWindow):
         try:
             self.load_categories(self.category_combo, category_id)
             ranges = self.store.fold_ranges(self.note_id, self.revision) if note else []
+            if note:
+                self.store.remember(self.note_id)
         except sqlite3.Error as error:
             self.status.setText(f"카테고리 열기 실패 · {error}")
             return
@@ -337,6 +376,7 @@ class MainWindow(QMainWindow):
         try:
             category_id = self.filter_combo.currentData()
             self.load_categories(self.filter_combo, category_id, include_all=True)
+            self.load_organizer()
             self.drafts = self.store.notes(self.filter_combo.currentData())
         except sqlite3.Error as error:
             self.status.setText(f"목록 열기 실패 · {error}")
