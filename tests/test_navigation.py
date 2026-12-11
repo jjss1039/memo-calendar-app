@@ -102,6 +102,28 @@ class NavigationTests(unittest.TestCase):
         self.click_button("backToNotes")
         self.assert_page(self.notes)
 
+    def test_portrait_cards_wrap_to_window_width(self):
+        w = self.window
+        for index in range(5):
+            w.store.save(None, None, f"메모 {index}", "첫 줄\n둘째 줄", w.drafts[0]["category_id"])
+        w.show_library()
+        def rectangles(width):
+            w.resize(width, 660)
+            self.app.processEvents()
+            self.notes.doItemsLayout()
+            return [self.notes.visualItemRect(self.notes.item(i)) for i in range(self.notes.count())]
+        wide = rectangles(1000)
+        narrow = rectangles(500)
+        for grid in (wide, narrow):
+            self.assertTrue(all(0 < r.width() < r.height() for r in grid))
+            self.assertTrue(any(r.top() > grid[0].top() for r in grid))
+        columns = lambda grid: sum(r.top() == grid[0].top() for r in grid)
+        self.assertGreater(columns(wide), columns(narrow))
+        self.assertGreaterEqual(columns(narrow), 1)
+        preview = self.notes.itemWidget(self.notes.item(0)).findChild(QLabel, "CardPreview")
+        self.assertGreater(preview.height(), preview.width())
+        self.assertEqual(preview.text(), "첫 줄\n둘째 줄")
+
     def test_empty_new_draft_does_not_add_a_card(self):
         count = self.notes.count()
         self.click_button("newNote")

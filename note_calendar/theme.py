@@ -3,7 +3,8 @@
 from string import Template
 
 
-CARD_HEIGHT = 112
+CARD_WIDTH = 162
+CARD_HEIGHT = 264
 
 CATEGORY_COLORS = {
     "미분류": "#526068",
@@ -132,8 +133,8 @@ QListWidget[role="NoteList"] {
     padding: 0;
 }
 QListWidget[role="NoteList"]::item {
-    background: $surface;
-    border: 1px solid $line;
+    background: transparent;
+    border: 1px solid transparent;
     border-radius: 9px;
 }
 QListWidget[role="NoteList"]::item:hover {
@@ -147,12 +148,34 @@ QListWidget[role="NoteList"]::item:selected, QListWidget[role="NoteList"]::item:
 QWidget#NoteCard {
     background: transparent;
 }
+QLabel#CardPreview {
+    background: $surface;
+    border: 1px solid $line;
+    border-radius: 10px;
+    font-size: 13px;
+    color: $text;
+}
+QListWidget#FolderList {
+    background: $canvas;
+    border: none;
+    outline: none;
+}
+QListWidget#FolderList::item {
+    padding: 7px 4px;
+    border: 1px solid transparent;
+    border-radius: 5px;
+}
+QListWidget#FolderList::item:selected {
+    background: #e2e5e3;
+    color: $text;
+}
+QListWidget#FolderList::item:focus { border-color: $focus; }
 QLabel#CategoryLabel {
     font-size: 12px;
     font-weight: bold;
 }
 QLabel#CardTitle {
-    font-size: 18px;
+    font-size: 15px;
     font-weight: bold;
 }
 QWidget#Panel {

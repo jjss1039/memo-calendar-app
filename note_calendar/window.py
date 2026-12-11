@@ -15,7 +15,7 @@ from .folding import MemoBody
 from .folders import FolderList, NoteList
 from .storage import Store
 from .agenda import DayAgenda, EventDialog
-from .theme import CARD_HEIGHT, STYLESHEET
+from .theme import CARD_HEIGHT, CARD_WIDTH, STYLESHEET
 
 
 def label(text: str, name: str) -> QLabel:
@@ -57,18 +57,26 @@ def note_card(draft: sqlite3.Row) -> QWidget:
     # 카드 안의 글자를 눌러도 목록 항목이 클릭을 받는다.
     card.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
     layout = QVBoxLayout(card)
-    layout.setContentsMargins(20, 9, 20, 9)
-    layout.setSpacing(2)
+    layout.setContentsMargins(5, 5, 5, 5)
+    layout.setSpacing(4)
+    preview = label(draft["body"][:1200].strip() or "본문 없음", "CardPreview")
+    preview.setContentsMargins(12, 14, 12, 10)
+    preview.setWordWrap(True)
+    preview.setAlignment(Qt.AlignLeft | Qt.AlignTop)
+    preview.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
+    layout.addWidget(preview, 1)
+    title = CardLine(draft["title"].strip() or "제목 없는 메모", "CardTitle")
+    title.setAlignment(Qt.AlignCenter)
+    layout.addWidget(title)
     category_row = QHBoxLayout()
+    category_row.setContentsMargins(4, 0, 4, 0)
+    category_row.setSpacing(5)
     dot = QFrame()
-    dot.setFixedSize(12, 12)
-    dot.setStyleSheet(f"background-color: {draft['color']}; border: 1px solid #777; border-radius: 6px;")
+    dot.setFixedSize(8, 8)
+    dot.setStyleSheet(f"background-color: {draft['color']}; border-radius: 4px;")
     category_row.addWidget(dot)
     category_row.addWidget(CardLine(draft["category"], "CategoryLabel"), 1)
     layout.addLayout(category_row)
-    layout.addWidget(CardLine(draft["title"].strip() or "제목 없는 메모", "CardTitle"))
-    preview = " ".join(draft["body"].split()) or "본문 없음"
-    layout.addWidget(CardLine(preview, "CardPreview"))
     return card
 
 
@@ -165,10 +173,15 @@ class MainWindow(QMainWindow):
         self.filter_combo.currentIndexChanged.connect(self.show_library)
         layout.addWidget(self.filter_combo)
         self.note_list = NoteList()
+        self.note_list.setViewMode(NoteList.IconMode)
+        self.note_list.setResizeMode(NoteList.Adjust)
+        self.note_list.setMovement(NoteList.Static)
+        self.note_list.setDragDropMode(QAbstractItemView.DragOnly)
         self.note_list.setDragEnabled(True)
         self.note_list.setContextMenuPolicy(Qt.CustomContextMenu)
         self.note_list.customContextMenuRequested.connect(self.card_menu)
         self.folder_list = FolderList(self.note_list)
+        self.folder_list.setIconSize(QSize(22, 22))
         self.folder_list.currentItemChanged.connect(self.select_folder)
         self.folder_list.move_requested.connect(self.move_note)
         sidebar = QVBoxLayout()
@@ -185,7 +198,7 @@ class MainWindow(QMainWindow):
         self.note_list.setObjectName("noteList")
         self.note_list.setProperty("role", "NoteList")
         self.note_list.setAccessibleName("메모 목록")
-        self.note_list.setSpacing(4)
+        self.note_list.setSpacing(6)
         self.note_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.note_list.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         self.note_list.itemClicked.connect(self.open_card)
@@ -208,6 +221,8 @@ class MainWindow(QMainWindow):
             entries.extend((row["id"], row["name"]) for row in self.store.folders())
             for key, name in entries:
                 item = QListWidgetItem(name, self.folder_list)
+                if key not in (-1, None):
+                    item.setIcon(self.folder_list.folder_icon)
                 item.setData(Qt.UserRole, key)
                 if key == self.folder_id:
                     self.folder_list.setCurrentItem(item)
@@ -456,7 +471,7 @@ class MainWindow(QMainWindow):
         self.note_list.clear()
         for draft in self.drafts:
             item = QListWidgetItem(self.note_list)
-            item.setSizeHint(QSize(0, CARD_HEIGHT))
+            item.setSizeHint(QSize(CARD_WIDTH, CARD_HEIGHT))
             item.setData(Qt.UserRole, draft["id"])
             item.setData(Qt.ItemDataRole.AccessibleTextRole,
                          f"{draft['category']}, {draft['title'] or '제목 없는 메모'}")
