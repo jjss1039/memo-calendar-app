@@ -29,12 +29,20 @@ class Store:
                         title TEXT NOT NULL CHECK(length(trim(title)) > 0),
                         description TEXT NOT NULL,
                         event_date TEXT NOT NULL,
-                        start_time TEXT NOT NULL,
+                        legacy_start_time TEXT,
                         source_note_id INTEGER REFERENCES notes(id) ON DELETE SET NULL,
                         revision INTEGER NOT NULL DEFAULT 1)""")
-                    self.db.execute("CREATE INDEX events_by_day ON events(event_date,start_time)")
-                    self.db.execute("PRAGMA user_version = 2")
-                elif version != 2:
+                    self.db.execute("CREATE INDEX events_by_day ON events(event_date)")
+                    self.db.execute("PRAGMA user_version = 3")
+                elif version == 2:
+                    # Preserve earlier user-entered times without requiring them on new events.
+                    self.db.execute("DROP INDEX events_by_day")
+                    self.db.execute("ALTER TABLE events ADD COLUMN legacy_start_time TEXT")
+                    self.db.execute("UPDATE events SET legacy_start_time=start_time")
+                    self.db.execute("ALTER TABLE events DROP COLUMN start_time")
+                    self.db.execute("CREATE INDEX events_by_day ON events(event_date)")
+                    self.db.execute("PRAGMA user_version = 3")
+                elif version != 3:
                     raise sqlite3.DatabaseError("지원하지 않는 데이터베이스 버전입니다.")
         except Exception:
             self.db.close()
@@ -65,9 +73,12 @@ class Store:
 
     def events_on(self, day):
         return self.db.execute("""SELECT * FROM events WHERE event_date=?
-            ORDER BY start_time, id""", (day,)).fetchall()
+            ORDER BY id""", (day,)).fetchall()
 
-    def save_event(self, title, description, day, start, original=None):
+    def event_days(self):
+        return {row[0] for row in self.db.execute("SELECT DISTINCT event_date FROM events")}
+
+    def save_event(self, title, description, day, original=None, *, source_note_id=None):
         title = title.strip()
         if not title:
             raise ValueError("일정 제목을 입력해 주세요.")
@@ -76,15 +87,13 @@ class Store:
                 raise ValueError
         except ValueError:
             raise ValueError("올바른 날짜를 선택해 주세요.") from None
-        if not re.fullmatch(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]", start):
-            raise ValueError("시작 시각을 24시간제 HH:MM 형식으로 입력해 주세요.")
-        values = (title, description, day, start)
+        values = (title, description, day)
         with self.db:
             if original is None:
-                return self.db.execute("""INSERT INTO events(title,description,event_date,start_time)
-                    VALUES (?,?,?,?)""", values).lastrowid
+                return self.db.execute("""INSERT INTO events(title,description,event_date,source_note_id)
+                    VALUES (?,?,?,?)""", (*values, source_note_id)).lastrowid
             cursor = self.db.execute("""UPDATE events SET title=?,description=?,event_date=?,
-                start_time=?,revision=revision+1 WHERE id=? AND revision=?""",
+                revision=revision+1 WHERE id=? AND revision=?""",
                 (*values, original["id"], original["revision"]))
             self.check_event_revision(cursor)
             return original["id"]

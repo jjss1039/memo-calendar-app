@@ -4,37 +4,56 @@ import sqlite3
 
 from PySide6.QtCore import QDate, Qt
 from PySide6.QtWidgets import (
-    QDateEdit, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QLabel,
+    QCalendarWidget, QMenu, QWidgetAction, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QLabel,
     QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QPlainTextEdit,
     QPushButton, QVBoxLayout, QWidget,
 )
 
 
 class EventDialog(QDialog):
-    def __init__(self, store, day, original, parent):
+    def __init__(self, store, day, original, parent, *, source_note_id=None, selection=""):
         super().__init__(parent)
         self.store = store
         self.original = original
+        self.source_note_id = source_note_id
         self.event_id = None
         self.setWindowTitle("일정 수정" if original else "새 일정")
         self.resize(400, 360)
         form = QFormLayout(self)
         self.title = QLineEdit()
-        self.day = QDateEdit(day)
-        self.day.setDateRange(QDate(1, 1, 1), QDate(9999, 12, 31))
-        self.day.setDate(day)
-        self.day.setCalendarPopup(True)
-        self.day.setDisplayFormat("yyyy-MM-dd")
-        self.start = QLineEdit()
-        self.start.setPlaceholderText("예: 09:30")
+        self.day = QLineEdit()
+        self.day.setAccessibleName("일정 날짜")
+        self.day.setPlaceholderText("YYYY-MM-DD")
+        if source_note_id is None:
+            self.day.setText(day.toString(Qt.DateFormat.ISODate))
+        dates = QHBoxLayout()
+        dates.addWidget(self.day)
+        pick = QPushButton("날짜 선택")
+        dates.addWidget(pick)
+        picker = QCalendarWidget()
+        picker.setDateRange(QDate(1, 1, 1), QDate(9999, 12, 31))
+        picker.setSelectedDate(day)
+        menu = QMenu(pick)
+        action = QWidgetAction(menu)
+        action.setDefaultWidget(picker)
+        menu.addAction(action)
+        pick.setMenu(menu)
+
+        def choose_date(chosen):
+            self.day.setText(chosen.toString(Qt.DateFormat.ISODate))
+            menu.close()
+
+        picker.clicked.connect(choose_date)
+        picker.activated.connect(choose_date)
         self.description = QPlainTextEdit()
         if original:
             self.title.setText(original["title"])
-            self.start.setText(original["start_time"])
             self.description.setPlainText(original["description"])
+        elif selection:
+            self.title.setText(next(line.strip() for line in selection.splitlines() if line.strip()))
+            self.description.setPlainText(selection)
         form.addRow("제목 (필수)", self.title)
-        form.addRow("날짜 (필수)", self.day)
-        form.addRow("시작 시각 (필수)", self.start)
+        form.addRow("날짜 (필수)", dates)
         form.addRow("설명", self.description)
         self.error = QLabel()
         self.error.setWordWrap(True)
@@ -50,8 +69,7 @@ class EventDialog(QDialog):
         try:
             self.event_id = self.store.save_event(
                 self.title.text(), self.description.toPlainText(),
-                self.day.date().toString(Qt.DateFormat.ISODate), self.start.text().strip(),
-                self.original)
+                self.day.text().strip(), self.original, source_note_id=self.source_note_id)
         except (ValueError, sqlite3.Error) as error:
             self.error.setText(str(error))
             return
@@ -63,6 +81,7 @@ class DayAgenda(QWidget):
         super().__init__()
         self.store = store
         self.calendar = calendar
+        self.marked_days = set()
         calendar.setDateRange(QDate(1, 1, 1), QDate(9999, 12, 31))
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -97,13 +116,20 @@ class DayAgenda(QWidget):
         day = self.calendar.selectedDate().toString(Qt.DateFormat.ISODate)
         try:
             events = self.store.events_on(day)
+            days = self.store.event_days()
+            for changed in self.marked_days ^ days:
+                date = QDate.fromString(changed, Qt.DateFormat.ISODate)
+                style = self.calendar.dateTextFormat(date)
+                style.setFontUnderline(changed in days)
+                self.calendar.setDateTextFormat(date, style)
+            self.marked_days = days
         except sqlite3.Error as error:
             self.heading.setText(f"조회 실패 · {error}")
             self.update_buttons()
             return
         self.heading.setText(f"{day} · 일정 {len(events)}개")
         for event in events:
-            item = QListWidgetItem(f"{event['start_time']}    {event['title']}", self.list)
+            item = QListWidgetItem(event["title"], self.list)
             item.setData(Qt.ItemDataRole.UserRole, dict(event))
             if event["id"] == select_id:
                 self.list.setCurrentItem(item)
@@ -122,7 +148,7 @@ class DayAgenda(QWidget):
     def open_dialog(self, original):
         dialog = EventDialog(self.store, self.calendar.selectedDate(), original, self)
         if dialog.exec() == QDialog.Accepted:
-            self.calendar.setSelectedDate(dialog.day.date())
+            self.calendar.setSelectedDate(QDate.fromString(dialog.day.text().strip(), Qt.DateFormat.ISODate))
             self.refresh(dialog.event_id)
         else:
             self.refresh(original["id"] if original else None)
