@@ -1,23 +1,18 @@
 """메모 목록, 편집기, 달력 사이의 이동과 실행 중인 초안을 관리한다."""
 
-from dataclasses import dataclass
+import sqlite3
+from pathlib import Path
 
-from PySide6.QtCore import QLocale, QSize, Qt
+from PySide6.QtCore import QLocale, QSize, Qt, QTimer
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (
     QAbstractItemView, QButtonGroup, QCalendarWidget, QFrame, QHBoxLayout,
-    QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QPlainTextEdit,
+    QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMessageBox, QPlainTextEdit,
     QPushButton, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget,
 )
 
-from .theme import CARD_HEIGHT, CATEGORY_COLORS, STYLESHEET
-
-
-@dataclass
-class Draft:
-    title: str
-    body: str
-    category: str = "미분류"
+from .storage import Store
+from .theme import CARD_HEIGHT, STYLESHEET
 
 
 def label(text: str, name: str) -> QLabel:
@@ -53,7 +48,7 @@ class CardLine(QLabel):
         ))
 
 
-def note_card(draft: Draft) -> QWidget:
+def note_card(draft: sqlite3.Row) -> QWidget:
     card = QWidget()
     card.setObjectName("NoteCard")
     # 카드 안의 글자를 눌러도 목록 항목이 클릭을 받는다.
@@ -61,27 +56,28 @@ def note_card(draft: Draft) -> QWidget:
     layout = QVBoxLayout(card)
     layout.setContentsMargins(20, 9, 20, 9)
     layout.setSpacing(2)
-    category = label(f"●  {draft.category}", "CategoryLabel")
-    category.setStyleSheet(f"color: {CATEGORY_COLORS[draft.category]};")
+    category = label(f"●  {draft['category']}", "CategoryLabel")
+    category.setStyleSheet(f"color: {draft['color']};")
     layout.addWidget(category)
-    layout.addWidget(CardLine(draft.title.strip() or "제목 없는 메모", "CardTitle"))
-    preview = " ".join(draft.body.split()) or "본문 없음"
+    layout.addWidget(CardLine(draft["title"].strip() or "제목 없는 메모", "CardTitle"))
+    preview = " ".join(draft["body"].split()) or "본문 없음"
     layout.addWidget(CardLine(preview, "CardPreview"))
     return card
 
 
 class MainWindow(QMainWindow):
-    def __init__(self):
+    def __init__(self, db_path: Path | None = None):
         super().__init__()
         self.setObjectName("MainWindow")
         self.setWindowTitle("노트캘린더 1.0")
         self.resize(880, 660)
         self.setMinimumSize(450, 420)
-        self.drafts = [
-            Draft("발표 자료 점검", "팀 발표 전에 확인할 것\n자료 출처를 정리하고 발표 순서를 맞춰 보기.", "수업"),
-            Draft("주말에 읽을 책", "도서관에 들르면 읽고 싶은 책을 골라 두기.", "개인"),
-        ]
-        self.current_note: Draft | None = None
+        self.store = Store(db_path)
+        self.note_id = None
+        self.revision = None
+        self.dirty = False
+        self.autosave = QTimer(self, singleShot=True, interval=450)
+        self.autosave.timeout.connect(self.save_editor)
 
         root = QWidget()
         root.setObjectName("AppRoot")
@@ -96,12 +92,14 @@ class MainWindow(QMainWindow):
         for page in (self.library, self.editor, self.calendar_page):
             self.pages.addWidget(page)
         layout.addWidget(self.pages)
-        status = label("1단계 미리보기 · 편집한 메모는 앱을 닫으면 사라집니다.", "StatusLabel")
-        status.setContentsMargins(26, 6, 16, 12)
-        status.setWordWrap(True)
-        layout.addWidget(status)
+        self.status = label("", "StatusLabel")
+        self.status.setContentsMargins(26, 6, 16, 12)
+        self.status.setWordWrap(True)
+        layout.addWidget(self.status)
         self.setCentralWidget(root)
         self.setStyleSheet(STYLESHEET)
+        self.title_input.textChanged.connect(self.changed)
+        self.body_input.textChanged.connect(self.changed)
         self.show_library()
 
     def build_navigation(self) -> QWidget:
@@ -164,6 +162,9 @@ class MainWindow(QMainWindow):
         header.addStretch()
         self.editor_category = label("", "CategoryLabel")
         header.addWidget(self.editor_category)
+        self.delete_button = button("삭제", "deleteNote", "SecondaryButton")
+        self.delete_button.clicked.connect(self.delete_note)
+        header.addWidget(self.delete_button)
         layout.addLayout(header)
         self.title_input = QLineEdit()
         self.title_input.setObjectName("editorTitle")
@@ -195,46 +196,102 @@ class MainWindow(QMainWindow):
         if self.pages.currentWidget() is self.library:
             self.open_editor(self.drafts[self.note_list.row(item)])
 
-    def open_editor(self, note: Draft | None):
-        self.current_note = note
-        self.title_input.setText(note.title if note else "")
-        self.body_input.setPlainText(note.body if note else "")
-        category = note.category if note else "미분류"
-        self.editor_category.setText(f"●  {category}")
-        self.editor_category.setStyleSheet(f"color: {CATEGORY_COLORS[category]};")
+    def open_editor(self, note):
+        self.note_id = note["id"] if note else None
+        self.revision = note["revision"] if note else None
+        self.category_id = note["category_id"] if note else self.store.categories()[0]["id"]
+        self.title_input.setText(note["title"] if note else "")
+        self.body_input.setPlainText(note["body"] if note else "")
+        self.editor_category.setText(note["category"] if note else "미분류")
+        self.delete_button.setEnabled(note is not None)
         self.pages.setCurrentWidget(self.editor)
         self.title_input.setFocus()
+        self.status.setText("입력하면 자동 저장됩니다.")
 
-    def keep_editor_draft(self):
-        """편집기를 떠날 때 마지막 입력까지 읽어 현재 실행의 목록에 반영한다."""
-        if self.pages.currentWidget() is not self.editor:
+    def changed(self):
+        if self.pages.currentWidget() is self.editor:
+            self.dirty = True
+            self.status.setText("저장 대기 중…")
+            self.autosave.start()
+
+    def save_editor(self):
+        self.autosave.stop()
+        if not self.dirty:
+            return True
+        title, body = self.title_input.text(), self.body_input.toPlainText()
+        if self.note_id is None and not (title or body):
+            self.dirty = False
+            self.status.clear()
+            return True
+        try:
+            self.note_id, self.revision = self.store.save(
+                self.note_id, self.revision, title, body, self.category_id)
+        except sqlite3.Error as error:
+            self.status.setText(f"저장 실패 · {error}")
+            return False
+        self.dirty = False
+        self.delete_button.setEnabled(True)
+        self.status.setText("저장됨")
+        return True
+
+    def flush_editor(self):
+        if self.pages.currentWidget() is self.editor:
+            QGuiApplication.inputMethod().commit()
+            if not self.save_editor():
+                self.notes_button.setChecked(True)
+                return False
+        return True
+
+    def delete_note(self):
+        if QMessageBox.question(self, "메모 삭제", "이 메모를 삭제할까요?",
+                                QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
             return
-        QGuiApplication.inputMethod().commit()
-        title = self.title_input.text()
-        body = self.body_input.toPlainText()
-        if self.current_note is not None:
-            self.current_note.title = title
-            self.current_note.body = body
-        elif title or body:
-            self.current_note = Draft(title, body)
-            self.drafts.insert(0, self.current_note)
+        try:
+            self.store.delete(self.note_id, self.revision)
+        except sqlite3.Error as error:
+            self.status.setText(f"삭제 실패 · {error}")
+            return
+        self.autosave.stop()
+        self.dirty = False
+        self.note_id = None
+        self.pages.setCurrentWidget(self.library)
+        self.show_library()
 
     def show_library(self):
-        self.keep_editor_draft()
+        if not self.flush_editor():
+            return
+        try:
+            self.drafts = self.store.notes()
+        except sqlite3.Error as error:
+            self.status.setText(f"목록 열기 실패 · {error}")
+            return
         self.pages.setCurrentWidget(self.library)
         self.notes_button.setChecked(True)
+        self.status.clear()
         self.note_list.clear()
         for draft in self.drafts:
             item = QListWidgetItem(self.note_list)
             item.setSizeHint(QSize(0, CARD_HEIGHT))
             item.setData(Qt.ItemDataRole.AccessibleTextRole,
-                         f"{draft.category}, {draft.title or '제목 없는 메모'}")
+                         f"{draft['category']}, {draft['title'] or '제목 없는 메모'}")
             self.note_list.setItemWidget(item, note_card(draft))
-            if draft is self.current_note:
+            if draft["id"] == self.note_id:
                 self.note_list.setCurrentItem(item)
         self.note_count.setText(f"{len(self.drafts)}개")
 
     def show_calendar(self):
-        self.keep_editor_draft()
-        self.pages.setCurrentWidget(self.calendar_page)
-        self.calendar_button.setChecked(True)
+        if self.flush_editor():
+            self.pages.setCurrentWidget(self.calendar_page)
+            self.calendar_button.setChecked(True)
+            self.status.clear()
+
+    def closeEvent(self, event):
+        if not self.flush_editor():
+            choice = QMessageBox.question(self, "저장 실패",
+                "편집 내용을 유지하고 다시 시도하려면 ‘아니요’를 누르세요. 변경을 버리고 종료할까요?",
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+            if choice != QMessageBox.Yes:
+                event.ignore()
+                return
+        self.store.db.close()
+        event.accept()

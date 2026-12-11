@@ -1,6 +1,8 @@
 """Button, card and draft interactions for the first-stage desktop UI."""
 
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QInputMethodEvent
@@ -24,7 +26,10 @@ class NavigationTests(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def setUp(self):
-        self.window = MainWindow()
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.db_path = Path(directory.name) / "test.db"
+        self.window = MainWindow(self.db_path)
         self.window.show()
         self.app.processEvents()
         self.addCleanup(self.close_window)
