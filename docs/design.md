@@ -52,13 +52,15 @@ PySide6에서는 각 화면을 위젯으로 관리하고 한 번에 현재 화�
 
 ## 데이터 구조 · 2~4단계
 
+2단계에서는 마지막 입력 뒤 450ms에 한 번 저장하고, 화면 전환과 정상 종료 시에는 즉시 저장한다. 메모 ID로 제목이 같은 메모를 구분한다. 변경 번호(revision)는 다른 창에서 먼저 저장하거나 삭제한 메모에 오래된 편집 결과를 덮어쓰는 일을 방지한다. 예시 두 장은 DB 최초 생성 트랜잭션에서만 추가한다. 색은 카드의 점으로 표시하고 카테고리 이름은 기본 글자색을 사용해 밝은 색도 읽을 수 있게 했다.
+
 | 테이블 | 필드 | 관계와 제약 |
 | --- | --- | --- |
 | categories | id, name, color | 정수 기본 키, 이름과 화면 표시용 색상. 한 카테고리를 여러 메모가 공유한다. 2단계는 생성·색상 지정·메모에 할당을 다룬다. |
-| notes | id, title, body, category_id, created_at, updated_at | 정수 기본 키, 여러 줄 본문. category_id는 필수 외래 키다. 생성 시각은 처음 저장할 때 기록하고 수정 시각은 편집 내용을 저장할 때 갱신한다. |
+| notes | id, title, body, category_id, created_at, updated_at, revision | 정수 기본 키, 여러 줄 본문. category_id는 필수 외래 키다. 생성 시각은 처음 저장할 때 기록하고 수정 시각은 편집 내용을 저장할 때 갱신한다. |
 | events | id, title, description, event_date, start_time, source_note_id | 정수 기본 키. 제목·날짜·시작 시각은 필수다. 캘린더에서 직접 등록하면 source_note_id는 NULL이다. |
 
-일정 날짜는 YYYY-MM-DD, 시작 시각은 24시간제 HH:MM 형식을 사용한다. 메모 하나에서 여러 일정을 만들 수 있다. events.source_note_id에는 notes.id를 참조하는 외래 키와 ON DELETE SET NULL을 지정하고 연결마다 외래 키 검사를 켠다. 예를 들어 메모 7을 삭제하면 그 메모에서 만든 일정 12의 원본 ID만 비워지고 날짜·시각·설명은 남는다. DB는 사용자별 로컬 데이터 폴더에 두어 프로그램의 실행 위치와 분리할 예정이다. [Python sqlite3](https://docs.python.org/ko/3/library/sqlite3.html) · [SQLite 외래 키](https://sqlite.org/foreignkeys.html) · [SQLite 날짜와 시간](https://www.sqlite.org/datatype3.html)
+일정 날짜는 YYYY-MM-DD, 시작 시각은 24시간제 HH:MM 형식을 사용한다. 메모 하나에서 여러 일정을 만들 수 있다. events.source_note_id에는 notes.id를 참조하는 외래 키와 ON DELETE SET NULL을 지정하고 연결마다 외래 키 검사를 켠다. 예를 들어 메모 7을 삭제하면 그 메모에서 만든 일정 12의 원본 ID만 비워지고 날짜·시각·설명은 남는다. 메모와 카테고리 DB는 Windows 사용자별 로컬 데이터 폴더에 저장한다. 일정 테이블은 3단계에 추가할 예정이다. [Python sqlite3](https://docs.python.org/ko/3/library/sqlite3.html) · [SQLite 외래 키](https://sqlite.org/foreignkeys.html) · [SQLite 날짜와 시간](https://www.sqlite.org/datatype3.html)
 
 ## 구현 순서와 검증
 
