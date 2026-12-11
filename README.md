@@ -1,20 +1,28 @@
-# 노트캘린더 1.0
+# 노트캘린더 2.0
 
 Windows 11에서 메모를 카드로 찾아 열고, 메모 속 약속을 일정으로 옮기는 개인용 데스크톱 앱이다. 제출 기한은 2026년 12월 16일이다.
 
 메모 카드를 눌러 편집하거나 **+ 새 메모**로 작성한다. 입력을 450ms 멈추면 SQLite에 자동 저장한다. 메모 목록이나 캘린더로 이동하거나 창을 닫을 때도 대기 중인 입력을 저장한다. 데이터 파일은 Windows 사용자 폴더의 `%LOCALAPPDATA%\MemoCalendar\memo-calendar.db`에 있다.
 
+## 2.0에서 메모 정리하기
+
+- **단락 접기** — 본문에서 두 줄 이상의 문단을 드래그하고 선택 안에서 우클릭한 뒤 **접기**를 선택한다. 첫 줄은 제목처럼 남는다. 첫 줄 왼쪽의 **V**를 누르면 펼쳐지고 **〉**를 누르면 다시 접힌다. 줄바꿈으로 구분한 문단을 기준으로 동작하며 접은 상태도 저장된다.
+- **최근 메모** — 메모 목록 상단에 최근 연 메모가 최대 네 개 표시된다. 제목을 눌러 열거나 **×**로 바로가기를 닫는다. 닫은 메모를 목록에서 다시 열면 맨 앞으로 돌아온다.
+- **폴더** — 목록 왼쪽에서 **+ 폴더**를 눌러 생성하고, 폴더를 선택한 뒤 **이름 변경**을 누른다. 메모 카드를 폴더 위로 드래그하거나 카드 우클릭 → **폴더로 이동**을 사용한다. **폴더 없음**으로 옮기면 소속이 해제된다. 폴더 안에서 새 메모를 작성하면 그 폴더에 저장된다. 카테고리 필터도 함께 쓸 수 있다.
+
+[메모 목록과 폴더 화면](docs/v2-library.png) · [접힌 단락과 펼친 단락](docs/v2-folds.png)
+
 ## Windows 11 배포본 실행
 
-Windows 11 x64에서 **노트캘린더-1.0.exe**를 더블클릭한다. 다른 PC에 전달할 때는 이 파일 하나만 복사한다. Python·Qt는 실행 파일에 포함되며, 개인 메모와 일정은 각 PC의 사용자 데이터 폴더에 저장된다.
+Windows 11 x64에서 **노트캘린더-2.0.exe**를 더블클릭한다. 다른 PC에 전달할 때는 이 파일 하나만 복사한다. Python·Qt는 실행 파일에 포함되며, 개인 메모와 일정은 각 PC의 사용자 데이터 폴더에 저장된다.
 
 ### 단일 exe 다시 만들기
 
-아래 개발용 가상환경을 준비한 뒤 프로젝트 루트에서 실행한다. 결과는 `dist\노트캘린더-1.0.exe`다. 빌드 결과물은 Git 제외 대상이다. [PyInstaller 옵션](https://pyinstaller.org/en/stable/usage.html)
+아래 개발용 가상환경을 준비한 뒤 프로젝트 루트에서 실행한다. 결과는 `dist\노트캘린더-2.0.exe`다. 빌드 결과물은 Git 제외 대상이다. [PyInstaller 옵션](https://pyinstaller.org/en/stable/usage.html)
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install -r requirements-build.txt
-.\.venv\Scripts\python.exe -m PyInstaller --onefile --windowed --noupx --name "노트캘린더-1.0" --specpath build --paths . note_calendar\__main__.py
+.\.venv\Scripts\python.exe -m PyInstaller --onefile --windowed --noupx --name "노트캘린더-2.0" --specpath build --paths . note_calendar\__main__.py
 ```
 
 ## 개발용 소스 실행
