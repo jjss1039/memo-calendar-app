@@ -4,10 +4,10 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from PySide6.QtCore import QCoreApplication, QDate, QEvent, QTimer, Qt
+from PySide6.QtCore import QCoreApplication, QDate, QEvent, QPoint, QTimer, Qt
 from PySide6.QtGui import QContextMenuEvent
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QDialogButtonBox, QMessageBox
+from PySide6.QtWidgets import QApplication, QDialogButtonBox, QMessageBox, QTableView
 
 from note_calendar.storage import Store
 from note_calendar.agenda import EventDialog
@@ -50,13 +50,14 @@ class CalendarTests(unittest.TestCase):
         button.click()
 
     def test_move_edit_cancel_delete(self):
+        self.click_date(self.day)
         target = QDate(2027, 1, 23)
 
         def create(dialog):
             dialog.title.setText("발표")
             dialog.description.setPlainText("자료\n검토")
         self.submit(self.agenda.add, create)
-        self.assertEqual(self.agenda.list.currentItem().text(), "발표")
+        self.assertEqual(self.agenda.list.currentItem().text(), "발표\n자료\n검토")
 
         self.assertTrue(self.calendar.dateTextFormat(self.day).fontUnderline())
 
@@ -67,10 +68,10 @@ class CalendarTests(unittest.TestCase):
         self.assertFalse(self.calendar.dateTextFormat(self.day).fontUnderline())
         self.assertTrue(self.calendar.dateTextFormat(target).fontUnderline())
         self.assertEqual(self.calendar.selectedDate(), target)
-        self.assertEqual(self.agenda.list.currentItem().text(), "변경된 발표")
-        self.calendar.setSelectedDate(self.day)
+        self.assertEqual(self.agenda.list.currentItem().text(), "변경된 발표\n자료\n검토")
+        self.click_date(self.day)
         self.assertEqual(self.agenda.list.count(), 0)
-        self.calendar.setSelectedDate(target)
+        self.click_date(target)
         self.agenda.list.setCurrentRow(0)
         QTimer.singleShot(0, lambda: self.app.activeModalWidget().reject())
         self.agenda.edit.click()
@@ -110,7 +111,58 @@ class CalendarTests(unittest.TestCase):
         self.window.store.save_event("새해", "", "2027-01-01")
         self.calendar.showNextMonth()
         self.assertEqual(self.calendar.selectedDate(), QDate(2027, 1, 1))
-        self.assertEqual(self.agenda.list.item(0).text(), "새해")
+        self.assertEqual(self.agenda.list.item(0).text(), "2027-01-01    새해")
+
+    def click_date(self, date):
+        self.calendar.setSelectedDate(date)
+        self.app.processEvents()
+        grid = self.calendar.findChild(QTableView)
+        QTest.mouseClick(grid.viewport(), Qt.LeftButton,
+                         pos=grid.visualRect(grid.currentIndex()).center())
+        self.app.processEvents()
+
+    def test_month_preview_day_detail_and_blank_click(self):
+        body = "첫째 줄\n" + "아주 긴 설명 " * 100
+        for day, title, description in [("2026-12-30", "연말", ""),
+                                        ("2026-12-16", "발표", body),
+                                        ("2027-01-01", "다음 달", "")]:
+            self.window.store.save_event(title, description, day)
+        self.window.calendar_button.click()
+        self.app.processEvents()
+        listing = self.agenda.list
+        self.assertEqual(listing.count(), 2)
+        self.assertTrue(listing.item(0).text().startswith("2026-12-16    발표    첫째 줄 아주 긴"))
+        self.assertNotIn("\n", listing.item(0).text())
+        self.assertEqual(listing.textElideMode(), Qt.ElideRight)
+        self.assertLessEqual(listing.visualItemRect(listing.item(0)).width(), listing.viewport().width())
+        preview_height = listing.visualItemRect(listing.item(0)).height()
+        self.window.resize(500, 600)
+        self.app.processEvents()
+        self.assertLessEqual(listing.visualItemRect(listing.item(0)).width(), listing.viewport().width())
+        self.assertEqual(listing.visualItemRect(listing.item(0)).height(), preview_height)
+        self.click_date(self.day)
+        self.assertEqual(listing.count(), 1)
+        self.assertEqual(listing.item(0).text(), "발표\n" + body)
+        self.assertGreater(listing.visualItemRect(listing.item(0)).height(), preview_height * 4)
+        QTest.mouseClick(self.window.calendar_page, Qt.LeftButton, pos=QPoint(3, 3))
+        self.assertEqual(listing.count(), 2)
+        self.click_date(QDate(2026,12,20))
+        self.assertEqual(listing.count(), 0)
+        QTest.mouseClick(listing.viewport(), Qt.LeftButton, pos=QPoint(10, 10))
+        self.assertEqual(listing.count(), 2)
+
+    def test_month_edit_uses_row_date_and_keeps_month(self):
+        self.window.store.save_event("마감", "본문", "2026-12-31")
+        self.agenda.show_month()
+        self.agenda.list.setCurrentRow(0)
+        dates = []
+        def edit(dialog):
+            dates.append(dialog.day.text())
+            dialog.day.setText("2027-01-05")
+        self.submit(self.agenda.edit, edit)
+        self.assertEqual(dates, ["2026-12-31"])
+        self.assertFalse(self.agenda.day_detail)
+        self.assertEqual(self.agenda.list.currentItem().text(), "2027-01-05    마감    본문")
 
     def test_selection_context_menu_cancel_save_and_unlink(self):
         self.window.notes_button.click()

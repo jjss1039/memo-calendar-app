@@ -47,12 +47,14 @@ from PySide6.QtCore import QDate, Qt
 window.calendar_button.click()
 agenda = window.agenda
 agenda.calendar.setSelectedDate(QDate(2026, 12, 15))
+assert agenda.list.count() == 1
+agenda.show_day()
 assert agenda.list.count() == 0
 agenda.calendar.setSelectedDate(QDate(2026, 12, 16))
 assert agenda.calendar.dateTextFormat(QDate(2026, 12, 16)).fontUnderline()
 assert agenda.list.count() == 1
 item = agenda.list.item(0)
-assert item.text() == "보고서 제출"
+assert item.text() == "보고서 제출\\n표 확인\\n최종본"
 assert item.data(Qt.ItemDataRole.UserRole)["description"] == "표 확인\\n최종본"
 assert window.close()
 """
