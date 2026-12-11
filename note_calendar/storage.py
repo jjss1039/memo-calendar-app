@@ -3,6 +3,7 @@
 import os
 import re
 import sqlite3
+from datetime import date
 from pathlib import Path
 
 from .theme import CATEGORY_COLORS
@@ -22,7 +23,18 @@ class Store:
                 version = self.db.execute("PRAGMA user_version").fetchone()[0]
                 if version == 0:
                     self.initialize()
-                elif version != 1:
+                if version in (0, 1):
+                    self.db.execute("""CREATE TABLE events (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        title TEXT NOT NULL CHECK(length(trim(title)) > 0),
+                        description TEXT NOT NULL,
+                        event_date TEXT NOT NULL,
+                        start_time TEXT NOT NULL,
+                        source_note_id INTEGER REFERENCES notes(id) ON DELETE SET NULL,
+                        revision INTEGER NOT NULL DEFAULT 1)""")
+                    self.db.execute("CREATE INDEX events_by_day ON events(event_date,start_time)")
+                    self.db.execute("PRAGMA user_version = 2")
+                elif version != 2:
                     raise sqlite3.DatabaseError("지원하지 않는 데이터베이스 버전입니다.")
         except Exception:
             self.db.close()
@@ -50,6 +62,43 @@ class Store:
 
     def categories(self):
         return self.db.execute("SELECT * FROM categories ORDER BY id").fetchall()
+
+    def events_on(self, day):
+        return self.db.execute("""SELECT * FROM events WHERE event_date=?
+            ORDER BY start_time, id""", (day,)).fetchall()
+
+    def save_event(self, title, description, day, start, original=None):
+        title = title.strip()
+        if not title:
+            raise ValueError("일정 제목을 입력해 주세요.")
+        try:
+            if date.fromisoformat(day).isoformat() != day:
+                raise ValueError
+        except ValueError:
+            raise ValueError("올바른 날짜를 선택해 주세요.") from None
+        if not re.fullmatch(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]", start):
+            raise ValueError("시작 시각을 24시간제 HH:MM 형식으로 입력해 주세요.")
+        values = (title, description, day, start)
+        with self.db:
+            if original is None:
+                return self.db.execute("""INSERT INTO events(title,description,event_date,start_time)
+                    VALUES (?,?,?,?)""", values).lastrowid
+            cursor = self.db.execute("""UPDATE events SET title=?,description=?,event_date=?,
+                start_time=?,revision=revision+1 WHERE id=? AND revision=?""",
+                (*values, original["id"], original["revision"]))
+            self.check_event_revision(cursor)
+            return original["id"]
+
+    def delete_event(self, original):
+        with self.db:
+            cursor = self.db.execute("DELETE FROM events WHERE id=? AND revision=?",
+                                     (original["id"], original["revision"]))
+            self.check_event_revision(cursor)
+
+    @staticmethod
+    def check_event_revision(cursor):
+        if not cursor.rowcount:
+            raise sqlite3.DatabaseError("다른 창에서 변경한 일정입니다. 목록을 다시 열어 확인해 주세요.")
 
     def add_category(self, name, color):
         name = name.strip()
