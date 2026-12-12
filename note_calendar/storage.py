@@ -13,6 +13,7 @@ class Store:
         path.parent.mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(path, timeout=0.5)
         self.db.row_factory = sqlite3.Row
+        self.db.create_function("casefold", 1, str.casefold, deterministic=True)
         try:
             self.db.execute("PRAGMA foreign_keys = ON")
             with self.db:
@@ -161,6 +162,23 @@ class Store:
     def folders(self, parent_id=None):
         return self.db.execute("SELECT * FROM folders WHERE parent_id IS ? ORDER BY name",
                                (parent_id,)).fetchall()
+
+    def search_names(self, folder_id, query):
+        # NULL represents the library root. Only fetch bodies for matching notes.
+        scope = """WITH RECURSIVE scope(id) AS (
+            SELECT ? UNION ALL
+            SELECT f.id FROM folders f JOIN scope ON f.parent_id IS scope.id
+        ) """
+        args = (folder_id, query.casefold())
+        folders = self.db.execute(scope + """
+            SELECT f.* FROM folders f JOIN scope ON f.parent_id IS scope.id
+            WHERE instr(casefold(f.name), ?) > 0""", args).fetchall()
+        notes = self.db.execute(scope + """
+            SELECT n.* FROM notes n LEFT JOIN placements p ON n.id=p.note_id
+            JOIN scope ON p.folder_id IS scope.id
+            WHERE instr(casefold(COALESCE(NULLIF(trim(n.title), ''), '제목 없는 메모')), ?) > 0""",
+            args).fetchall()
+        return folders, notes
 
     def folder(self, folder_id):
         return self.db.execute("SELECT * FROM folders WHERE id=?", (folder_id,)).fetchone()

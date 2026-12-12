@@ -3,10 +3,10 @@
 import sqlite3
 from pathlib import Path
 
-from PySide6.QtCore import QCollator, QDateTime, QEvent, QLocale, QSize, Qt, QTimer
+from PySide6.QtCore import QCollator, QDateTime, QEvent, QLocale, QSignalBlocker, QSize, Qt, QTimer
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (
-    QAbstractItemView, QApplication, QButtonGroup, QCalendarWidget, QInputDialog, QFrame, QHBoxLayout,
+    QAbstractItemView, QApplication, QBoxLayout, QButtonGroup, QCalendarWidget, QInputDialog, QFrame, QHBoxLayout,
     QLabel, QLineEdit, QListWidgetItem, QMainWindow, QMessageBox, QMenu, QTabBar,
     QPushButton, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget,
 )
@@ -141,7 +141,7 @@ class MainWindow(QMainWindow):
         QApplication.instance().installEventFilter(self)
 
     def record_page(self, page, note_id=None):
-        entry = (page, self.folder_id, note_id)
+        entry = (page, self.folder_id, note_id, self.search.text())
         if self.restoring_history or (self.history and self.history[self.history_index] == entry):
             return
         self.history[self.history_index + 1:] = [entry]
@@ -163,16 +163,18 @@ class MainWindow(QMainWindow):
         if not 0 <= index < len(self.history) or not self.flush_editor():
             return
         previous_folder = self.folder_id
+        previous_query = self.search.text()
         self.restoring_history = True
         try:
             while 0 <= index < len(self.history):
-                page, folder_id, note_id = self.history[index]
+                page, folder_id, note_id, query = self.history[index]
                 folder_exists = folder_id is None or self.store.folder(folder_id) is not None
                 note = self.store.note(note_id) if note_id is not None else None
                 if (page == "library" and not folder_exists) or (note_id is not None and note is None):
                     index += step
                     continue
                 self.folder_id = folder_id if folder_exists else None
+                self.set_search(query)
                 if page == "editor":
                     opened = self.open_editor(note)
                 elif page == "calendar":
@@ -183,9 +185,11 @@ class MainWindow(QMainWindow):
                     self.history_index = index
                 else:
                     self.folder_id = previous_folder
+                    self.set_search(previous_query)
                 break
         except sqlite3.Error as error:
             self.folder_id = previous_folder
+            self.set_search(previous_query)
             self.status.setText(f"탐색 실패 · {error}")
         finally:
             self.restoring_history = False
@@ -220,11 +224,24 @@ class MainWindow(QMainWindow):
 
     def build_library(self) -> QWidget:
         page, layout = self.page_layout()
-        header = QHBoxLayout()
+        self.library_header = QBoxLayout(QBoxLayout.LeftToRight)
+        search_row = QHBoxLayout()
         self.location = CardLine("내 메모", "PageTitle")
-        header.addWidget(self.location, 1)
+        self.location.setMinimumWidth(104)
+        self.location.setMaximumWidth(200)
+        search_row.addWidget(self.location, 1)
+        self.search = QLineEdit()
+        self.search.setObjectName("librarySearch")
+        self.search.setPlaceholderText("폴더 및 메모 이름 검색")
+        self.search.setAccessibleName("폴더 및 메모 이름 검색")
+        self.search.setClearButtonEnabled(True)
+        self.search.textChanged.connect(self.search_changed)
+        search_row.addWidget(self.search, 2)
+        self.library_header.addLayout(search_row, 1)
+        header = QHBoxLayout()
         self.note_count = label("", "Muted")
         header.addWidget(self.note_count)
+        header.addStretch()
         self.new_folder = button("+ 폴더", "newFolder", "SecondaryButton")
         self.new_folder.clicked.connect(lambda: self.folder_dialog(None))
         header.addWidget(self.new_folder)
@@ -240,7 +257,8 @@ class MainWindow(QMainWindow):
         new_note = button("+ 새 메모", "newNote", "PrimaryButton")
         new_note.clicked.connect(lambda: self.open_editor(None))
         header.addWidget(new_note)
-        layout.addLayout(header)
+        self.library_header.addLayout(header)
+        layout.addLayout(self.library_header)
         self.recent = QTabBar()
         self.recent.setAccessibleName("최근 메모")
         self.recent.setTabsClosable(True)
@@ -271,6 +289,20 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.note_list, 1)
         return page
 
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        direction = QBoxLayout.TopToBottom if self.width() < 760 else QBoxLayout.LeftToRight
+        self.library_header.setDirection(direction)
+
+    def set_search(self, text):
+        with QSignalBlocker(self.search):
+            self.search.setText(text)
+
+    def search_changed(self, text):
+        # Typing edits the current visit, without creating a history entry per letter.
+        self.history[self.history_index] = ("library", self.folder_id, None, text)
+        self.show_library()
+
     def load_organizer(self):
         while self.recent.count():
             self.recent.removeTab(0)
@@ -279,7 +311,7 @@ class MainWindow(QMainWindow):
             tab = self.recent.addTab(title.replace("&", "&&"))
             self.recent.setTabData(tab, note["id"])
             self.recent.setTabToolTip(tab, title)
-        self.recent.setVisible(self.recent.count() > 0)
+        self.recent.setVisible(self.recent.count() > 0 and not self.search.text().strip())
 
     def open_recent(self, index):
         if index >= 0:
@@ -449,6 +481,7 @@ class MainWindow(QMainWindow):
             self.open_editor(row)
         else:
             self.folder_id = row["id"]
+            self.set_search("")
             self.show_library()
 
     def open_editor(self, note):
@@ -500,7 +533,7 @@ class MainWindow(QMainWindow):
         self.dirty = False
         self.delete_button.setEnabled(True)
         if self.history and self.history[self.history_index][0] == "editor":
-            self.history[self.history_index] = ("editor", self.folder_id, self.note_id)
+            self.history[self.history_index] = ("editor", self.folder_id, self.note_id, self.search.text())
         self.status.setText("저장됨")
         return True
 
@@ -546,8 +579,13 @@ class MainWindow(QMainWindow):
             current = self.store.folder(self.folder_id)
             if current is None:
                 self.folder_id = None
-            folders = self.store.folders(self.folder_id)
-            self.drafts = self.sorted_rows(self.store.notes(self.folder_id), "title")
+            query = self.search.text().strip()
+            if query:
+                folders, notes = self.store.search_names(self.folder_id, query)
+            else:
+                folders = self.store.folders(self.folder_id)
+                notes = self.store.notes(self.folder_id)
+            self.drafts = self.sorted_rows(notes, "title")
         except sqlite3.Error as error:
             self.status.setText(f"목록 열기 실패 · {error}")
             return
@@ -557,13 +595,19 @@ class MainWindow(QMainWindow):
         self.note_list.clear()
         self.update_sort_menu()
         self.location.set_full_text(current["name"] if current else "내 메모")
-        if current:
+        if current and not query:
             self.add_card("parent", {"id": current["parent_id"]}, "‹ 상위 폴더로")
         for folder in self.sorted_rows(folders, "name"):
             self.add_card("folder", folder, folder["name"])
         for draft in self.drafts:
             self.add_card("note", draft, draft["title"].strip() or "제목 없는 메모")
-        self.note_count.setText(f"메모 {len(self.drafts)}개")
+        if query:
+            count = len(folders) + len(self.drafts)
+            self.note_count.setText(f"결과 {count}개")
+            if not count:
+                self.status.setText("이름이 일치하는 폴더나 메모가 없습니다.")
+        else:
+            self.note_count.setText(f"메모 {len(self.drafts)}개")
         self.record_page("library")
         return True
 

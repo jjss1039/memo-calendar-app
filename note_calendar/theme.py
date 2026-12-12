@@ -170,6 +170,16 @@ QWidget#Panel {
     border: 1px solid $line;
     border-radius: 10px;
 }
+QLineEdit#librarySearch {
+    background: $surface;
+    border: 1px solid $line;
+    border-radius: 16px;
+    padding: 6px 12px;
+    min-height: 20px;
+    selection-background-color: $accent;
+    selection-color: white;
+}
+QLineEdit#librarySearch:focus { border-color: $focus; }
 QLineEdit[role="EditorTitle"], QPlainTextEdit[role="EditorBody"] {
     background: $surface;
     color: $text;
