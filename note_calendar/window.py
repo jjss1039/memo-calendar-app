@@ -4,13 +4,14 @@ import sqlite3
 from pathlib import Path
 
 from PySide6.QtCore import QCollator, QDateTime, QEvent, QLocale, QSignalBlocker, QSize, Qt, QTimer
-from PySide6.QtGui import QGuiApplication
+from PySide6.QtGui import QGuiApplication, QTextCursor
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QBoxLayout, QButtonGroup, QCalendarWidget, QInputDialog, QFrame, QHBoxLayout,
     QLabel, QLineEdit, QListWidgetItem, QMainWindow, QMessageBox, QMenu, QTabBar,
     QPushButton, QSizePolicy, QStackedWidget, QStyle, QVBoxLayout, QWidget,
 )
 
+from .editor_tools import EditorTools
 from .folding import MemoBody
 from .folders import NoteList
 from .library_widgets import Breadcrumbs, TrashView
@@ -140,7 +141,17 @@ class MainWindow(QMainWindow):
         self.status.setContextMenuPolicy(Qt.CustomContextMenu)
         self.status.customContextMenuRequested.connect(
             lambda point: self.creation_menu(self.status.mapToGlobal(point)))
-        layout.addWidget(self.status)
+        footer = QHBoxLayout()
+        self.position_label = label("", "StatusLabel")
+        self.position_label.setContentsMargins(26, 6, 0, 12)
+        self.position_label.hide()
+        footer.addWidget(self.position_label)
+        footer.addWidget(self.status, 1)
+        layout.addLayout(footer)
+        self.pages.currentChanged.connect(self.update_footer)
+        self.body_input.cursorPositionChanged.connect(self.update_position)
+        self.body_input.textChanged.connect(self.update_count)
+        self.body_length = 0
         self.setCentralWidget(root)
         self.setStyleSheet(STYLESHEET)
         self.title_input.textChanged.connect(self.changed)
@@ -148,6 +159,25 @@ class MainWindow(QMainWindow):
         self.body_input.folds_changed.connect(self.changed)
         self.show_library()
         QApplication.instance().installEventFilter(self)
+
+    def update_footer(self):
+        editing = self.pages.currentWidget() is self.editor
+        self.position_label.setVisible(editing)
+        self.status.setAlignment((Qt.AlignRight if editing else Qt.AlignLeft) | Qt.AlignVCenter)
+        if editing:
+            self.update_count()
+
+    def update_count(self):
+        self.body_length = len(self.body_input.toPlainText())
+        self.update_position()
+
+    def update_position(self):
+        cursor = self.body_input.textCursor()
+        line = cursor.blockNumber() + 1
+        cursor.clearSelection()
+        cursor.movePosition(QTextCursor.StartOfBlock, QTextCursor.KeepAnchor)
+        column = len(cursor.selectedText()) + 1
+        self.position_label.setText(f"{line}줄   {column}열    ·    총 {self.body_length:,}자")
 
     def record_page(self, page, note_id=None):
         entry = (page, self.folder_id, note_id, self.search.text())
@@ -157,6 +187,18 @@ class MainWindow(QMainWindow):
         self.history_index += 1
 
     def eventFilter(self, watched, event):
+        if event.type() == QEvent.MouseButtonPress and event.button() == Qt.LeftButton:
+            page = self.pages.currentWidget()
+            if watched in (page, self.status, self.position_label, self.breadcrumbs.widget(), self.tools):
+                if watched.childAt(event.position().toPoint()) is None:
+                    if page is self.library:
+                        self.note_list.clearSelection()
+                        self.note_list.setCurrentRow(-1)
+                    elif page is self.editor:
+                        self.title_input.deselect()
+                        cursor = self.body_input.textCursor()
+                        cursor.clearSelection()
+                        self.body_input.setTextCursor(cursor)
         if event.type() in (QEvent.MouseButtonPress, QEvent.MouseButtonRelease, QEvent.MouseButtonDblClick):
             if (event.button() in (Qt.BackButton, Qt.ForwardButton)
                     and isinstance(watched, QWidget) and watched.window() is self
@@ -540,8 +582,9 @@ class MainWindow(QMainWindow):
         header = QHBoxLayout()
         back = button("‹  메모 목록", "backToNotes", "BackButton")
         back.clicked.connect(self.show_library)
+        layout.setContentsMargins(16, 10, 16, 2)
+        layout.setSpacing(6)
         header.addWidget(back)
-        header.addStretch()
         self.delete_button = button("삭제", "deleteNote", "SecondaryButton")
         self.delete_button.clicked.connect(self.delete_note)
         header.addWidget(self.delete_button)
@@ -551,14 +594,16 @@ class MainWindow(QMainWindow):
         self.title_input.setProperty("role", "EditorTitle")
         self.title_input.setAccessibleName("메모 제목")
         self.title_input.setPlaceholderText("메모 제목")
-        layout.addWidget(self.title_input)
+        header.insertWidget(1, self.title_input, 1)
         self.body_input = MemoBody()
         self.body_input.schedule_requested.connect(self.schedule_selection)
         self.body_input.setObjectName("editorBody")
         self.body_input.setProperty("role", "EditorBody")
         self.body_input.setAccessibleName("메모 본문")
         self.body_input.setPlaceholderText("내용을 입력하세요")
-        layout.addWidget(self.body_input)
+        self.tools = EditorTools(self.body_input, page)
+        layout.addWidget(self.tools)
+        layout.addWidget(self.body_input, 1)
         return page
 
     def build_calendar(self) -> QWidget:
@@ -603,6 +648,7 @@ class MainWindow(QMainWindow):
         self.note_id = note["id"] if note else None
         self.revision = note["revision"] if note else None
         self.title_input.setText(note["title"] if note else "")
+        self.tools.reset()
         self.body_input.set_note(note["body"] if note else "", ranges)
         self.autosave.stop()
         self.dirty = False

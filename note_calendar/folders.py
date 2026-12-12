@@ -59,6 +59,10 @@ class NoteList(QListWidget):
     def mousePressEvent(self, event):
         self.press_point = event.position().toPoint()
         item = self.itemAt(self.press_point)
+        if not item and event.button() == Qt.LeftButton:
+            self.clearSelection()
+            self.setCurrentRow(-1)
+            self.anchor_row = -1
         if item and event.button() == Qt.LeftButton:
             if event.modifiers() & Qt.ShiftModifier and self.currentItem():
                 anchor = self.anchor_row if self.anchor_row >= 0 else self.currentRow()

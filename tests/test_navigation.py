@@ -6,7 +6,7 @@ from unittest.mock import patch
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QPoint, Qt
 from PySide6.QtGui import QInputMethodEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
@@ -89,6 +89,40 @@ class NavigationTests(unittest.TestCase):
         if card is not None:
             labels.extend(label.text() for label in card.findChildren(QLabel))
         return "\n".join(labels)
+
+    def test_editor_find_replace_and_position(self):
+        w = self.window
+        self.click_button("newNote")
+        self.body.set_note("요약\n🙂자료\n자료", [(0, 1, True)])
+        self.body.setFocus()
+        QTest.keyClick(self.body, Qt.Key_F, Qt.ControlModifier)
+        self.assertTrue(w.tools.query.hasFocus())
+        w.tools.query.setText("자료")
+        QTest.keyClick(w.tools.query, Qt.Key_Return)
+        self.assertEqual(self.body.textCursor().selectedText(), "자료")
+        self.assertFalse(self.body.regions[0].closed)
+        self.assertEqual(w.position_label.text(), "2줄   4열    ·    총 9자")
+        QTest.keyClick(w.tools.query, Qt.Key_H, Qt.ControlModifier)
+        self.assertTrue(w.tools.replace_row.isVisible())
+        w.tools.replacement.setText("문서")
+        w.tools.replace_one()
+        self.assertEqual(self.body.toPlainText(), "요약\n🙂문서\n자료")
+        w.tools.query.setText("문서")
+        w.tools.replacement.setText("문서문서")
+        w.tools.replace_all()
+        self.assertEqual(self.body.toPlainText(), "요약\n🙂문서문서\n자료")
+        self.body.undo()
+        self.assertEqual(self.body.toPlainText(), "요약\n🙂문서\n자료")
+        self.body.selectAll()
+        QTest.mouseClick(w.editor, Qt.LeftButton, pos=QPoint(2, 2))
+        self.assertFalse(self.body.textCursor().hasSelection())
+        self.click_button("backToNotes")
+        self.assertFalse(w.position_label.isVisible())
+        self.assertEqual(w.store.note(w.note_id)["body"], "요약\n🙂문서\n자료")
+        self.notes.selectAll()
+        QTest.mouseClick(self.notes.viewport(), Qt.LeftButton, pos=QPoint(2, 2))
+        self.assertFalse(self.notes.selectedItems())
+        self.assertIsNone(self.notes.currentItem())
 
     def test_starts_in_notes_and_shortcuts_switch_pages(self):
         self.assert_page(self.notes)

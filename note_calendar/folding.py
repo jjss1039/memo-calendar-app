@@ -3,8 +3,8 @@
 from dataclasses import dataclass
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QContextMenuEvent, QTextCursor
-from PySide6.QtWidgets import QPlainTextEdit, QToolButton
+from PySide6.QtGui import QColor, QContextMenuEvent, QPainter, QTextCursor
+from PySide6.QtWidgets import QPlainTextEdit, QToolButton, QWidget
 
 
 @dataclass
@@ -15,6 +15,24 @@ class Fold:
     button: QToolButton
 
 
+class LineNumbers(QWidget):
+    def paintEvent(self, event):
+        body = self.parentWidget()
+        block = body.firstVisibleBlock()
+        painter = QPainter(self)
+        painter.setFont(body.font())
+        painter.setPen(QColor("#748680"))
+        height = body.fontMetrics().height()
+        top = body.blockBoundingGeometry(block).translated(body.contentOffset()).top()
+        while block.isValid() and top < self.height():
+            if block.isVisible():
+                painter.drawText(0, round(top), self.width(), height, Qt.AlignRight | Qt.AlignVCenter,
+                                 str(block.blockNumber() + 1))
+                top += body.blockBoundingRect(block).height()
+            block = block.next()
+        painter.end()
+
+
 class MemoBody(QPlainTextEdit):
     schedule_requested = Signal(str)
     folds_changed = Signal()
@@ -23,10 +41,22 @@ class MemoBody(QPlainTextEdit):
     def __init__(self):
         super().__init__()
         self.regions = []
-        self.setViewportMargins(self.margin, 0, 0, 0)
+        self.numbers = LineNumbers(self)
+        self.blockCountChanged.connect(self.update_margin)
+        self.update_margin()
         self.updateRequest.connect(self.place_buttons)
         self.textChanged.connect(self.layout_folds)
         self.cursorPositionChanged.connect(self.reveal_cursor)
+
+    def update_margin(self):
+        width = self.fontMetrics().horizontalAdvance("9") * max(2, len(str(self.blockCount())))
+        self.numbers.setFixedWidth(width)
+        self.setViewportMargins(self.margin + (0 if self.numbers.isHidden() else width + 3), 0, 0, 0)
+        self.place_buttons()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.update_margin()
 
     def selected_lines(self):
         cursor = self.textCursor()
@@ -154,6 +184,9 @@ class MemoBody(QPlainTextEdit):
 
     def place_buttons(self):
         view = self.viewport().geometry()
+        self.numbers.move(view.left() - self.margin - self.numbers.width() - 3, view.top())
+        self.numbers.setFixedHeight(view.height())
+        self.numbers.update()
         height = self.fontMetrics().height()
         for region in self.regions:
             top = round(self.blockBoundingGeometry(region.first.block()).translated(self.contentOffset()).top())

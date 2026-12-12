@@ -220,8 +220,19 @@ QLineEdit[role="EditorTitle"], QPlainTextEdit[role="EditorBody"] {
     border-radius: 8px;
     padding: 10px 14px;
 }
+QWidget#EditorTools QLineEdit {
+    min-height: 24px;
+    padding: 1px 9px;
+    background: $surface;
+    border: 1px solid $line;
+    border-radius: 6px;
+}
+QWidget#EditorTools QLineEdit:focus { border-color: $focus; }
+QWidget#EditorTools QPushButton { padding: 1px 9px; min-height: 24px; }
+QWidget#EditorTools QPushButton:checked { background: $tint; color: $accent_dark; border-color: $focus; }
 QLineEdit[role="EditorTitle"] {
-    font-size: 22px;
+    padding: 4px 12px;
+    font-size: 20px;
     font-weight: bold;
 }
 QPlainTextEdit[role="EditorBody"] {
