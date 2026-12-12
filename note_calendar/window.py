@@ -131,6 +131,9 @@ class MainWindow(QMainWindow):
         self.status.setContentsMargins(26, 6, 16, 12)
         self.status.setWordWrap(True)
         self.status.installEventFilter(self.agenda)
+        self.status.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.status.customContextMenuRequested.connect(
+            lambda point: self.creation_menu(self.status.mapToGlobal(point)))
         layout.addWidget(self.status)
         self.setCentralWidget(root)
         self.setStyleSheet(STYLESHEET)
@@ -224,6 +227,8 @@ class MainWindow(QMainWindow):
 
     def build_library(self) -> QWidget:
         page, layout = self.page_layout()
+        page.setContextMenuPolicy(Qt.CustomContextMenu)
+        page.customContextMenuRequested.connect(self.library_background_menu)
         self.library_header = QBoxLayout(QBoxLayout.LeftToRight)
         search_row = QHBoxLayout()
         self.location = CardLine("내 메모", "PageTitle")
@@ -255,7 +260,7 @@ class MainWindow(QMainWindow):
         self.sort_button.setMenu(sort_menu)
         header.addWidget(self.sort_button)
         new_note = button("+ 새 메모", "newNote", "PrimaryButton")
-        new_note.clicked.connect(lambda: self.open_editor(None))
+        new_note.clicked.connect(self.create_note)
         header.addWidget(new_note)
         self.library_header.addLayout(header)
         layout.addLayout(self.library_header)
@@ -345,6 +350,27 @@ class MainWindow(QMainWindow):
         for action in self.sort_button.menu().actions():
             action.setChecked(action.data() == self.sort_order)
 
+    def create_note(self):
+        self.search.clear()
+        self.open_editor(None)
+
+    def library_background_menu(self, point):
+        if self.library.childAt(point) is None:
+            self.creation_menu(self.library.mapToGlobal(point))
+
+    def creation_menu(self, position):
+        if self.pages.currentWidget() is not self.library:
+            return
+        menu = QMenu(self)
+        folder = menu.addAction("새 폴더")
+        note = menu.addAction("새 메모")
+        chosen = menu.exec(position)
+        menu.deleteLater()
+        if chosen is folder:
+            self.folder_dialog()
+        elif chosen is note:
+            self.create_note()
+
     def folder_dialog(self, folder=None):
         name, ok = QInputDialog.getText(self, "폴더 이름 변경" if folder else "폴더 생성",
                                         "폴더 이름", text=folder["name"] if folder else "")
@@ -355,7 +381,10 @@ class MainWindow(QMainWindow):
         except (ValueError, sqlite3.Error) as error:
             QMessageBox.warning(self, "폴더 저장 실패", "같은 위치에 사용 중인 이름입니다." if isinstance(error, sqlite3.IntegrityError) else str(error))
             return
-        self.show_library()
+        if folder is None and self.search.text():
+            self.search.clear()
+        else:
+            self.show_library()
 
     def rename_note(self, row):
         title, ok = QInputDialog.getText(self, "메모 이름 변경", "메모 제목", text=row["title"])
@@ -371,6 +400,7 @@ class MainWindow(QMainWindow):
     def card_menu(self, point):
         item = self.note_list.itemAt(point)
         if item is None:
+            self.creation_menu(self.note_list.viewport().mapToGlobal(point))
             return
         kind = item.data(NoteList.kind_role)
         if kind == "parent":

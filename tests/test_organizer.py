@@ -121,6 +121,26 @@ class OrganizerTests(unittest.TestCase):
         w.search.clear()
         self.assertEqual(w.note_list.item(0).data(w.note_list.kind_role), "parent")
 
+    def test_background_menu_creates_in_current_folder(self):
+        w = self.win
+        w.store.name_folder("수업")
+        w.show_library()
+        w.open_card(w.note_list.item(0))
+        folder = w.folder_id
+        w.search.setText("검색 결과 없음")
+        blank = QPoint(2, 2)
+        with patch.object(QInputDialog, "getText", return_value=("시험", True)):
+            self.choose_library_action(blank, "새 폴더")
+        self.assertEqual(w.folder_id, folder)
+        self.assertEqual(w.search.text(), "")
+        self.assertEqual(w.store.folders(folder)[0]["name"], "시험")
+        self.assertIsNone(w.note_list.itemAt(blank))
+        self.choose_library_action(blank, "새 메모")
+        self.assertIs(w.pages.currentWidget(), w.editor)
+        w.title_input.setText("기말 범위")
+        w.show_library()
+        self.assertEqual(w.store.notes(folder)[0]["title"], "기말 범위")
+
     def test_fold_menu_toggle_and_restore(self):
         w = self.win
         w.open_editor(None)
