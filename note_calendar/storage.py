@@ -342,24 +342,56 @@ class Store:
     def delete(self, note_id, revision):
         self.trash.move([("note", {"id": note_id, "revision": revision})])
 
-    def copy_notes(self, cards):
-        snapshots = []
+    def snapshot(self, kind, row):
+        key = row["id"]
+        folders = []
+        if kind == "folder":
+            folders = [dict(row)]
+            folders.extend(dict(r) for r in self.db.execute("""WITH RECURSIVE children AS (
+                SELECT * FROM folders WHERE parent_id=? UNION ALL
+                SELECT f.* FROM folders f JOIN children c ON c.id=f.parent_id)
+                SELECT * FROM children""", (key,)))
+            notes = [dict(n, folder_id=f["id"]) for f in folders for n in self.notes(f["id"])]
+        else:
+            parent = self.note_folder(key)
+            notes = [dict(row, folder_id=parent)]
+        for note in notes:
+            note["folds"] = [tuple(r) for r in self.fold_ranges(note["id"], note["revision"])]
+        return folders, notes
+
+    def available_name(self, parent, name):
+        candidate = name
+        suffix = 2
+        while self.db.execute("SELECT 1 FROM folders WHERE parent_id IS ? AND name=?",
+                              (parent, candidate)).fetchone():
+            candidate = f"{name} ({suffix})"
+            suffix += 1
+        return candidate
+
+    def copy_cards(self, cards):
         with self.db:
             self.db.execute("BEGIN")
-            for kind, row in self.checked_cards(cards):
-                if kind == "note":
-                    folds = [tuple(r) for r in self.fold_ranges(row["id"], row["revision"])]
-                    snapshots.append((row["title"], row["body"], folds))
-        return snapshots
+            return [self.snapshot(kind, row)
+                    for kind, row in self.top_level_cards(self.checked_cards(cards))]
 
-    def paste_notes(self, snapshots, folder_id):
+    def paste_cards(self, snapshots, destination):
         with self.db:
-            for title, body, folds in snapshots:
-                key = self.db.execute("INSERT INTO notes(title,body) VALUES (?,?)", (title, body)).lastrowid
-                self.place_note(key, folder_id)
-                self.db.executemany("INSERT INTO folds VALUES (?,1,?,?,?)",
-                                    [(key, *region) for region in folds])
-            self.touch_folder(folder_id)
+            self.db.execute("BEGIN IMMEDIATE")
+            for folders, notes in snapshots:
+                # Each tree is frozen at copy time. Allocate new IDs from the root down.
+                ids = {}
+                for folder in folders:
+                    parent = ids[folder["parent_id"]] if ids else destination
+                    name = folder["name"] if ids else self.available_name(parent, folder["name"])
+                    ids[folder["id"]] = self.db.execute("""INSERT INTO folders(name,parent_id,updated_at)
+                        VALUES (?,?,strftime('%Y-%m-%dT%H:%M:%fZ','now'))""", (name, parent)).lastrowid
+                for note in notes:
+                    key = self.db.execute("INSERT INTO notes(title,body) VALUES (?,?)",
+                                          (note["title"], note["body"])).lastrowid
+                    self.place_note(key, ids[note["folder_id"]] if folders else destination)
+                    self.db.executemany("INSERT INTO folds VALUES (?,1,?,?,?)",
+                                        [(key, *region) for region in note["folds"]])
+            self.touch_folder(destination)
 
     @staticmethod
     def check_revision(cursor):

@@ -12,6 +12,7 @@ class NoteList(QListWidget):
     move_requested = Signal(object, object)
     open_requested = Signal(object)
     delete_requested = Signal()
+    cut_requested = Signal()
     copy_requested = Signal()
     paste_requested = Signal()
 
@@ -38,6 +39,9 @@ class NoteList(QListWidget):
         super().mouseDoubleClickEvent(event)
 
     def keyPressEvent(self, event):
+        if event.matches(QKeySequence.Cut):
+            self.cut_requested.emit()
+            return
         if event.matches(QKeySequence.Copy):
             self.copy_requested.emit()
             return

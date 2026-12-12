@@ -109,7 +109,8 @@ class MainWindow(QMainWindow):
         self.name_order.setCaseSensitivity(Qt.CaseInsensitive)
         self.sort_order = self.store.sort_order()
         self.descending = self.store.sort_descending(self.sort_order)
-        self.copied_notes = []
+        self.clipboard_cards = []
+        self.cutting = False
         self.folder_icon = NoteList.folder_icon()
         self.note_id = None
         self.revision = None
@@ -294,8 +295,9 @@ class MainWindow(QMainWindow):
         self.note_list = NoteList()
         self.note_list.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.note_list.delete_requested.connect(lambda: self.trash_selected(confirm=False))
+        self.note_list.cut_requested.connect(lambda: self.copy_selected(cut=True))
         self.note_list.copy_requested.connect(self.copy_selected)
-        self.note_list.paste_requested.connect(self.paste_notes)
+        self.note_list.paste_requested.connect(self.paste_cards)
         self.note_list.setViewMode(NoteList.IconMode)
         self.note_list.setResizeMode(NoteList.Adjust)
         self.note_list.setMovement(NoteList.Static)
@@ -391,7 +393,7 @@ class MainWindow(QMainWindow):
         menu = QMenu(self)
         folder = menu.addAction("새 폴더")
         note = menu.addAction("새 메모")
-        paste = menu.addAction("붙여넣기") if self.copied_notes else None
+        paste = menu.addAction("붙여넣기") if self.clipboard_cards else None
         chosen = menu.exec(position)
         menu.deleteLater()
         if chosen is folder:
@@ -399,7 +401,7 @@ class MainWindow(QMainWindow):
         elif chosen is note:
             self.create_note()
         elif paste and chosen is paste:
-            self.paste_notes()
+            self.paste_cards()
 
     def folder_dialog(self, folder=None):
         name, ok = QInputDialog.getText(self, "폴더 이름 변경" if folder else "폴더 생성",
@@ -445,8 +447,9 @@ class MainWindow(QMainWindow):
         pinned = all(data["pinned"] for _, data in cards)
         pin = menu.addAction("상단 고정 해제" if pinned else "상단 고정")
         rename = menu.addAction("이름 변경") if len(cards) == 1 else None
-        copy = menu.addAction("복사") if all(k == "note" for k, _ in cards) else None
-        paste = menu.addAction("붙여넣기") if self.copied_notes else None
+        cut = menu.addAction("잘라내기")
+        copy = menu.addAction("복사")
+        paste = menu.addAction("붙여넣기") if self.clipboard_cards else None
         remove = menu.addAction("삭제")
         chosen = menu.exec(self.note_list.viewport().mapToGlobal(point))
         menu.deleteLater()
@@ -464,34 +467,46 @@ class MainWindow(QMainWindow):
                 self.folder_dialog(row)
             else:
                 self.rename_note(row)
+        elif chosen is cut:
+            self.copy_selected(cut=True)
         elif chosen is copy:
             self.copy_selected()
         elif chosen is paste:
-            self.paste_notes()
+            self.paste_cards()
         elif chosen is remove:
             self.trash_selected()
 
-    def copy_selected(self):
+    def copy_selected(self, *, cut=False):
         cards = self.note_list.selected_cards()
-        if not cards or any(kind != "note" for kind, _ in cards):
+        if not cards:
             return
         try:
-            self.copied_notes = self.store.copy_notes(cards)
-            self.status.setText(f"메모 {len(cards)}개를 복사했습니다.")
+            self.clipboard_cards = cards if cut else self.store.copy_cards(cards)
+            self.cutting = cut
+            action = "잘라내기" if cut else "복사"
+            self.status.setText(f"{action} · 항목 {len(self.clipboard_cards)}개를 붙여넣을 위치를 선택하세요.")
         except sqlite3.Error as error:
             self.status.setText(f"복사 실패 · {error}")
 
-    def paste_notes(self):
-        if not self.copied_notes:
+    def paste_cards(self):
+        if not self.clipboard_cards:
             return
         try:
-            self.store.paste_notes(self.copied_notes, self.folder_id)
-        except sqlite3.Error as error:
+            if self.cutting:
+                self.store.move_cards(self.clipboard_cards, self.folder_id)
+                self.clipboard_cards = []
+                self.cutting = False
+            else:
+                self.store.paste_cards(self.clipboard_cards, self.folder_id)
+        except sqlite3.IntegrityError:
+            self.status.setText("같은 이름의 폴더가 있거나 대상 위치가 없습니다.")
+            return
+        except (ValueError, sqlite3.Error) as error:
             self.status.setText(f"붙여넣기 실패 · {error}")
             return
         self.set_search("")
         self.show_library()
-        self.status.setText(f"메모 {len(self.copied_notes)}개를 붙여넣었습니다.")
+        self.status.setText("붙여넣었습니다.")
 
     def trash_selected(self, *, confirm=True):
         cards = self.note_list.selected_cards()
