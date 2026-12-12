@@ -66,7 +66,7 @@ class StorageTests(unittest.TestCase):
             self.store.delete(*args)
         self.assertEqual(other.notes()[0]["body"], "다른 창에서 저장")
 
-    def test_folder_tree_constraints_and_delete_promotion(self):
+    def test_folder_tree_constraints_and_trash_restore(self):
         store = self.store
         top = store.name_folder("자료")
         middle = store.name_folder("주간", parent_id=top)
@@ -75,13 +75,55 @@ class StorageTests(unittest.TestCase):
         for target in (top, middle, leaf):
             with self.assertRaises(ValueError):
                 store.move_folder(top, target)
-        duplicate = store.name_folder("자료", parent_id=top)
-        with self.assertRaises(sqlite3.IntegrityError):
-            store.delete_folder(store.folder(middle))
-        self.assertEqual(store.notes(middle)[0]["id"], note)
-        store.delete_folder(store.folder(duplicate))
         store.delete_folder(store.folder(middle))
+        self.assertIsNone(store.folder(leaf))
+        self.assertIsNone(store.note(note))
         restored = self.connect()
-        self.assertEqual(restored.folder(leaf)["parent_id"], top)
-        self.assertEqual(restored.notes(top)[0]["id"], note)
+        entry, = restored.trash.entries()
+        restored.name_folder("주간", parent_id=top)
+        restored.trash.restore([entry["id"]])
+        self.assertEqual(restored.folder(middle)["name"], "주간 (2)")
+        self.assertEqual(restored.folder(leaf)["parent_id"], middle)
+        self.assertEqual(restored.notes(middle)[0]["id"], note)
         self.assertEqual(restored.db.execute("PRAGMA foreign_key_check").fetchall(), [])
+
+    def test_restore_missing_parent_expire_and_empty(self):
+        store = self.store
+        parent = store.name_folder("부모")
+        child = store.name_folder("자식", parent_id=parent)
+        key, rev = store.save(None, None, "메모", "보존\n본문", folder_id=parent, folds=[(0,1,True)])
+        store.save_event("일정", "", "2026-12-16", source_note_id=key)
+        store.set_pinned("note", key, True)
+        store.trash.move([("note", store.note(key)), ("folder", store.folder(child))])
+        items = store.trash.entries()
+        store.delete_folder(store.folder(parent))
+        store.trash.restore([i["id"] for i in items])
+        self.assertIsNone(store.note_folder(key))
+        self.assertIsNone(store.folder(child)["parent_id"])
+        self.assertTrue(store.note(key)["pinned"])
+        self.assertEqual(tuple(store.fold_ranges(key, rev+1)[0]), (0,1,1))
+        self.assertEqual(store.events_on("2026-12-16")[0]["source_note_id"], key)
+        with store.db:
+            store.db.execute("UPDATE trash SET deleted_at=unixepoch()-30*86400")
+        store.delete(key, rev+1)
+        reopened = self.connect()
+        entry, = reopened.trash.entries()
+        self.assertEqual(entry["name"], "메모")
+        reopened.trash.empty()
+        self.assertEqual(reopened.trash.entries(), [])
+        self.assertIsNone(reopened.events_on("2026-12-16")[0]["source_note_id"])
+
+    def test_trash_selected_descendants_once_and_restore_parents_first(self):
+        s = self.store
+        top = s.name_folder("자료")
+        sub = s.name_folder("주차", parent_id=top)
+        key, rev = s.save(None,None,"메모","내용",folder_id=sub)
+        s.trash.move([("folder", s.folder(sub)), ("note", s.note(key)), ("folder", s.folder(top))])
+        entry, = s.trash.entries()
+        s.trash.restore([entry["id"]])
+        s.delete(key, rev+1)
+        s.delete_folder(s.folder(top))
+        s.trash.restore([r["id"] for r in s.trash.entries()])
+        self.assertEqual(s.note_folder(key), sub)
+        self.assertEqual(s.folder(sub)["parent_id"], top)
+        self.assertEqual(s.trash.entries(), [])

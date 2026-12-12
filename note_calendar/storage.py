@@ -5,6 +5,8 @@ import sqlite3
 from datetime import date
 from pathlib import Path
 
+from .trash import Trash
+
 
 class Store:
     def __init__(self, path: Path | None = None):
@@ -62,6 +64,9 @@ class Store:
                 self.db.execute("""CREATE TABLE IF NOT EXISTS library_settings (
                     id INTEGER PRIMARY KEY CHECK(id=1),
                     sort_order TEXT NOT NULL CHECK(sort_order IN ('name','modified')))""")
+                self.db.execute("""CREATE TABLE IF NOT EXISTS sort_directions (
+                    field TEXT PRIMARY KEY, descending INTEGER NOT NULL CHECK(descending IN (0,1)))""")
+                self.trash = Trash(self)
         except Exception:
             self.db.close()
             raise
@@ -105,12 +110,24 @@ class Store:
         row = self.db.execute("SELECT sort_order FROM library_settings WHERE id=1").fetchone()
         return row[0] if row else "modified"
 
-    def set_pinned(self, kind, key, pinned):
-        table = {"folder": "folders", "note": "notes"}[kind]
+    def sort_descending(self, field):
+        row = self.db.execute("SELECT descending FROM sort_directions WHERE field=?", (field,)).fetchone()
+        return bool(row[0]) if row else field == "modified"
+
+    def set_direction(self, field, descending):
         with self.db:
-            cursor = self.db.execute(f"UPDATE {table} SET pinned=? WHERE id=?", (pinned, key))
-            if not cursor.rowcount:
-                raise sqlite3.DatabaseError("이미 삭제된 항목입니다.")
+            self.db.execute("INSERT OR REPLACE INTO sort_directions VALUES (?,?)", (field, descending))
+
+    def set_pinned(self, kind, key, pinned):
+        self.pin_cards([(kind, key)], pinned)
+
+    def pin_cards(self, keys, pinned):
+        with self.db:
+            for kind, key in keys:
+                table = {"folder": "folders", "note": "notes"}[kind]
+                cursor = self.db.execute(f"UPDATE {table} SET pinned=? WHERE id=?", (pinned, key))
+                if not cursor.rowcount:
+                    raise sqlite3.DatabaseError("이미 삭제된 항목입니다.")
 
     def set_sort_order(self, order):
         with self.db:
@@ -186,6 +203,29 @@ class Store:
     def note(self, note_id):
         return self.db.execute("SELECT * FROM notes WHERE id=?", (note_id,)).fetchone()
 
+    def folder_path(self, folder_id):
+        path = []
+        while folder_id is not None:
+            folder = self.folder(folder_id)
+            if folder is None:
+                break
+            path.append((folder_id, folder["name"]))
+            folder_id = folder["parent_id"]
+        path.append((None, "내 메모"))
+        return list(reversed(path))
+
+    def note_folder(self, note_id):
+        row = self.db.execute("SELECT folder_id FROM placements WHERE note_id=?", (note_id,)).fetchone()
+        return row[0] if row else None
+
+    def top_level_cards(self, cards):
+        # A search may select both a folder and some of its descendants.
+        selected = {row["id"] for kind, row in cards if kind == "folder"}
+        for kind, row in cards:
+            parent = row["parent_id"] if kind == "folder" else self.note_folder(row["id"])
+            if not selected or selected.isdisjoint(key for key, _ in self.folder_path(parent)):
+                yield kind, row
+
     def touch_folder(self, folder_id):
         self.db.execute("UPDATE folders SET updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?",
                         (folder_id,))
@@ -205,45 +245,52 @@ class Store:
             return folder_id
 
     def move_folder(self, folder_id, parent_id):
+        self.move_cards([("folder", {"id": folder_id})], parent_id)
+
+    def move_note(self, note_id, folder_id):
+        self.move_cards([("note", {"id": note_id})], folder_id)
+
+    def move_cards(self, cards, destination):
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
-            folder = self.folder(folder_id)
-            if folder is None:
-                raise ValueError("이동할 폴더를 찾을 수 없습니다.")
-            cycle = self.db.execute("""WITH RECURSIVE ancestors(id,parent_id) AS (
-                SELECT id,parent_id FROM folders WHERE id=? UNION
-                SELECT f.id,f.parent_id FROM folders f JOIN ancestors a ON f.id=a.parent_id)
-                SELECT 1 FROM ancestors WHERE id=?""", (parent_id, folder_id)).fetchone()
-            if cycle:
-                raise ValueError("자기 자신이나 하위 폴더로 이동할 수 없습니다.")
-            self.db.execute("""UPDATE folders SET parent_id=?, updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
-                WHERE id=?""", (parent_id, folder_id))
-            self.touch_folder(folder["parent_id"])
-            self.touch_folder(parent_id)
+            ancestors = {key for key, _ in self.folder_path(destination)}
+            checked = self.checked_cards(cards)
+            for kind, row in self.top_level_cards(checked):
+                key = row["id"]
+                if kind == "folder":
+                    if key in ancestors:
+                        raise ValueError("자기 자신이나 하위 폴더로 이동할 수 없습니다.")
+                    self.db.execute("""UPDATE folders SET parent_id=?,
+                        updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?""", (destination, key))
+                    self.touch_folder(row["parent_id"])
+                else:
+                    self.touch_folder_of(key)
+                    self.place_note(key, destination)
+            self.touch_folder(destination)
+
+    def checked_cards(self, cards):
+        rows = []
+        for kind, original in cards:
+            key = original["id"]
+            row = self.folder(key) if kind == "folder" else self.note(key)
+            fields = ("name", "updated_at", "parent_id") if kind == "folder" else ("revision",)
+            if row is None or any(f in original.keys() and row[f] != original[f] for f in fields):
+                raise sqlite3.DatabaseError("항목이 변경됐습니다. 목록을 새로 열어 주세요.")
+            rows.append((kind, row))
+        return rows
+
+    def place_note(self, key, destination):
+        if destination is None:
+            self.db.execute("DELETE FROM placements WHERE note_id=?", (key,))
+        else:
+            self.db.execute("INSERT OR REPLACE INTO placements VALUES (?,?)", (key, destination))
 
     def delete_folder(self, folder):
-        with self.db:
-            key, parent = folder["id"], folder["parent_id"]
-            if parent is not None:
-                self.db.execute("UPDATE placements SET folder_id=? WHERE folder_id=?", (parent, key))
-            cursor = self.db.execute("DELETE FROM folders WHERE id=? AND name=? AND updated_at=? AND parent_id IS ?",
-                                     (key, folder["name"], folder["updated_at"], parent))
-            self.check_revision(cursor)
-            self.db.execute("UPDATE folders SET parent_id=? WHERE parent_id=?", (parent, key))
-            self.touch_folder(parent)
+        self.trash.move([("folder", folder)])
 
     def touch_folder_of(self, note_id):
         self.db.execute("""UPDATE folders SET updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
             WHERE id=(SELECT folder_id FROM placements WHERE note_id=?)""", (note_id,))
-
-    def move_note(self, note_id, folder_id):
-        with self.db:
-            self.touch_folder_of(note_id)
-            if folder_id is None:
-                self.db.execute("DELETE FROM placements WHERE note_id=?", (note_id,))
-            else:
-                self.db.execute("INSERT OR REPLACE INTO placements VALUES (?,?)", (note_id, folder_id))
-                self.touch_folder_of(note_id)
 
     def recent_notes(self):
         return self.db.execute("""SELECT notes.* FROM recent_notes JOIN notes ON notes.id=note_id
@@ -293,11 +340,26 @@ class Store:
             return note_id, revision + 1
 
     def delete(self, note_id, revision):
+        self.trash.move([("note", {"id": note_id, "revision": revision})])
+
+    def copy_notes(self, cards):
+        snapshots = []
         with self.db:
-            self.touch_folder_of(note_id)
-            cursor = self.db.execute("DELETE FROM notes WHERE id=? AND revision=?",
-                                     (note_id, revision))
-            self.check_revision(cursor)
+            self.db.execute("BEGIN")
+            for kind, row in self.checked_cards(cards):
+                if kind == "note":
+                    folds = [tuple(r) for r in self.fold_ranges(row["id"], row["revision"])]
+                    snapshots.append((row["title"], row["body"], folds))
+        return snapshots
+
+    def paste_notes(self, snapshots, folder_id):
+        with self.db:
+            for title, body, folds in snapshots:
+                key = self.db.execute("INSERT INTO notes(title,body) VALUES (?,?)", (title, body)).lastrowid
+                self.place_note(key, folder_id)
+                self.db.executemany("INSERT INTO folds VALUES (?,1,?,?,?)",
+                                    [(key, *region) for region in folds])
+            self.touch_folder(folder_id)
 
     @staticmethod
     def check_revision(cursor):
