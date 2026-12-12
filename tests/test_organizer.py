@@ -645,3 +645,23 @@ class OrganizerTests(unittest.TestCase):
         self.choose_library_action(QPoint(2, 2), "붙여넣기")
         self.assertIsNone(store.note_folder(key))
         self.assertEqual(store.events_on("2026-12-14")[0]["source_note_id"], key)
+
+    def test_cut_conflict_rolls_back_all_and_can_retry(self):
+        w = self.win
+        store = w.store
+        a = store.name_folder("A")
+        b = store.name_folder("B")
+        destination = store.name_folder("대상")
+        conflict = store.name_folder("B", parent_id=destination)
+        w.clipboard_cards = [("folder", dict(store.folder(k))) for k in (a, b)]
+        w.cutting = True
+        w.go_folder(destination)
+        w.paste_cards()
+        self.assertIsNone(store.folder(a)["parent_id"])
+        self.assertIsNone(store.folder(b)["parent_id"])
+        self.assertTrue(w.cutting)
+        store.name_folder("이전 B", conflict)
+        w.paste_cards()
+        self.assertEqual(store.folder(a)["parent_id"], destination)
+        self.assertEqual(store.folder(b)["parent_id"], destination)
+        self.assertFalse(w.clipboard_cards)
