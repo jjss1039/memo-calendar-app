@@ -1,11 +1,15 @@
 """개인용 SQLite 데이터베이스. 각 변경은 하나의 트랜잭션으로 저장한다."""
 
 import os
+import re
 import sqlite3
 from datetime import date
 from pathlib import Path
 
 from .trash import Trash
+
+
+DEFAULT_EVENT_COLOR = "#17675c"
 
 
 class Store:
@@ -47,6 +51,12 @@ class Store:
                 if version in (1, 2, 3):
                     self.db.execute("ALTER TABLE notes DROP COLUMN category_id")
                     self.db.execute("DROP TABLE categories")
+                fields = {r["name"] for r in self.db.execute("PRAGMA table_info(events)")}
+                if "color" not in fields:
+                    self.db.execute(f"ALTER TABLE events ADD COLUMN color TEXT NOT NULL DEFAULT '{DEFAULT_EVENT_COLOR}'")
+                if "completed" not in fields:
+                    self.db.execute("""ALTER TABLE events ADD COLUMN completed
+                        INTEGER NOT NULL DEFAULT 0 CHECK(completed IN (0,1))""")
                 self.initialize_folders()
                 for table in ("folders", "notes"):
                     fields = self.db.execute(f"PRAGMA table_info({table})")
@@ -145,7 +155,21 @@ class Store:
     def event_days(self):
         return {row[0] for row in self.db.execute("SELECT DISTINCT event_date FROM events")}
 
-    def save_event(self, title, description, day, original=None, *, source_note_id=None):
+    def event_colors(self):
+        colors = {}
+        for day, color in self.db.execute("SELECT event_date,color FROM events ORDER BY event_date,id"):
+            marks = colors.setdefault(day, [])
+            if len(marks) < 3:
+                marks.append(color)
+        return colors
+
+    def set_event_completed(self, original, completed):
+        with self.db:
+            cursor = self.db.execute("""UPDATE events SET completed=?,revision=revision+1
+                WHERE id=? AND revision=?""", (completed, original["id"], original["revision"]))
+            self.check_event_revision(cursor)
+
+    def save_event(self, title, description, day, original=None, *, source_note_id=None, color=None):
         title = title.strip()
         if not title:
             raise ValueError("일정 제목을 입력해 주세요.")
@@ -154,12 +178,16 @@ class Store:
                 raise ValueError
         except ValueError:
             raise ValueError("올바른 날짜를 선택해 주세요.") from None
-        values = (title, description, day)
+        if color is None:
+            color = original["color"] if original else DEFAULT_EVENT_COLOR
+        if not re.fullmatch(r"#[0-9a-fA-F]{6}", color):
+            raise ValueError("올바른 색상을 선택해 주세요.")
+        values = (title, description, day, color)
         with self.db:
             if original is None:
-                return self.db.execute("""INSERT INTO events(title,description,event_date,source_note_id)
-                    VALUES (?,?,?,?)""", (*values, source_note_id)).lastrowid
-            cursor = self.db.execute("""UPDATE events SET title=?,description=?,event_date=?,
+                return self.db.execute("""INSERT INTO events(title,description,event_date,color,source_note_id)
+                    VALUES (?,?,?,?,?)""", (*values, source_note_id)).lastrowid
+            cursor = self.db.execute("""UPDATE events SET title=?,description=?,event_date=?,color=?,
                 revision=revision+1 WHERE id=? AND revision=?""",
                 (*values, original["id"], original["revision"]))
             self.check_event_revision(cursor)

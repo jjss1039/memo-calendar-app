@@ -3,11 +3,45 @@
 import sqlite3
 
 from PySide6.QtCore import QDate, QEvent, Qt
+from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
+    QColorDialog, QStyle, QTableView,
     QCalendarWidget, QMenu, QWidgetAction, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QLabel,
     QLineEdit, QListView, QListWidget, QListWidgetItem, QMessageBox, QPlainTextEdit,
     QPushButton, QStyledItemDelegate, QStyleOptionViewItem, QVBoxLayout, QWidget,
 )
+
+from .storage import DEFAULT_EVENT_COLOR
+
+
+class EventCalendar(QCalendarWidget):
+    def __init__(self):
+        super().__init__()
+        self.colors = {}
+
+    def marks(self, date):
+        return self.colors.get(date.toString(Qt.ISODate), [])
+
+    def paintCell(self, painter, rect, date):
+        super().paintCell(painter, rect, date)
+        colors = self.marks(date)
+        if not colors:
+            return
+        painter.save()
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setClipRect(rect)
+        # Overlap rounded strokes, keeping all three colors visible in a short cell.
+        count = len(colors)
+        step = min(17 if count == 1 else 13, (rect.width() - 10) // count)
+        left = rect.center().x() - (step * count) // 2
+        y = min(rect.bottom() - 2, rect.center().y() + 11)
+        for i, color in enumerate(colors):
+            x = left + step * i
+            outline = "#88938f" if QColor(color).lightness() > 228 else "white"
+            for ink, width in ((QColor(outline), 6), (QColor(color), 4)):
+                painter.setPen(QPen(ink, width, Qt.SolidLine, Qt.RoundCap))
+                painter.drawLine(x, y, x + step, y)
+        painter.restore()
 
 
 class EventDialog(QDialog):
@@ -54,6 +88,10 @@ class EventDialog(QDialog):
             self.description.setPlainText(selection)
         form.addRow("제목 (필수)", self.title)
         form.addRow("날짜 (필수)", dates)
+        self.color_button = QPushButton("색상 선택")
+        self.set_color(original["color"] if original else DEFAULT_EVENT_COLOR)
+        self.color_button.clicked.connect(self.choose_color)
+        form.addRow("일정 색상", self.color_button)
         form.addRow("설명", self.description)
         self.error = QLabel()
         self.error.setWordWrap(True)
@@ -65,11 +103,23 @@ class EventDialog(QDialog):
         buttons.rejected.connect(self.reject)
         form.addRow(buttons)
 
+    def set_color(self, color):
+        self.color = color
+        swatch = QPixmap(16, 16)
+        swatch.fill(QColor(color))
+        self.color_button.setIcon(QIcon(swatch))
+        self.color_button.setToolTip(color)
+
+    def choose_color(self):
+        chosen = QColorDialog.getColor(QColor(self.color), self, "일정 색상 선택")
+        if chosen.isValid():
+            self.set_color(chosen.name())
+
     def save(self):
         try:
             self.event_id = self.store.save_event(
                 self.title.text(), self.description.toPlainText(),
-                self.day.text().strip(), self.original, source_note_id=self.source_note_id)
+                self.day.text().strip(), self.original, source_note_id=self.source_note_id, color=self.color)
         except (ValueError, sqlite3.Error) as error:
             self.error.setText(str(error))
             return
@@ -79,11 +129,34 @@ class EventDialog(QDialog):
 class AgendaRowDelegate(QStyledItemDelegate):
     """Measure rows against the viewport so Qt can elide or wrap their text."""
 
+    def paint(self, painter, option, index):
+        event = index.data(Qt.UserRole)
+        text = QStyleOptionViewItem(option)
+        text.rect.adjust(22, 0, -30, 0)
+        selected = bool(option.state & QStyle.State_Selected)
+        painter.fillRect(option.rect, QColor("#E3F2EB" if selected else "#FFFFFF"))
+        super().paint(painter, text, index)
+        rect = option.rect
+        painter.save()
+        painter.setRenderHint(QPainter.Antialiasing)
+        y = rect.top() + 11 + option.fontMetrics.height() // 2 if self.parent().wordWrap() else rect.center().y()
+        painter.setPen(QPen(QColor("#000000"), 0.25))
+        painter.setBrush(QColor(event["color"]))
+        painter.drawEllipse(rect.left() + 9, y - 5, 10, 10)
+        if event["completed"]:
+            x = rect.right() - 23
+            painter.setPen(QPen(QColor("#d52c39"), 3, Qt.SolidLine, Qt.RoundCap))
+            painter.drawLine(x, y, x + 4, y + 4)
+            painter.drawLine(x + 4, y + 4, x + 13, y - 5)
+        painter.restore()
+
     def sizeHint(self, option, index):
         measured = QStyleOptionViewItem(option)
         width = self.parent().viewport().width()
-        measured.rect.setWidth(width)
+        measured.rect.setWidth(max(1, width - 52))
         size = super().sizeHint(measured, index)
+        if not self.parent().wordWrap():
+            size.setHeight(option.fontMetrics.height() + 16)
         size.setWidth(width)
         return size
 
@@ -93,7 +166,6 @@ class DayAgenda(QWidget):
         super().__init__()
         self.store = store
         self.calendar = calendar
-        self.marked_days = set()
         self.day_detail = False
         calendar.setDateRange(QDate(1, 1, 1), QDate(9999, 12, 31))
         layout = QVBoxLayout(self)
@@ -101,6 +173,7 @@ class DayAgenda(QWidget):
         header = QHBoxLayout()
         self.heading = QLabel()
         self.heading.setObjectName("SectionTitle")
+        self.heading.installEventFilter(self)
         header.addWidget(self.heading, 1)
         self.add = QPushButton("+ 일정")
         self.edit = QPushButton("수정")
@@ -110,6 +183,8 @@ class DayAgenda(QWidget):
         layout.addLayout(header)
         self.list = QListWidget()
         self.list.setObjectName("AgendaList")
+        self.list.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.list.customContextMenuRequested.connect(self.event_menu)
         self.list.setItemDelegate(AgendaRowDelegate(self.list))
         self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.list.setVerticalScrollMode(QListView.ScrollPerPixel)
@@ -144,14 +219,18 @@ class DayAgenda(QWidget):
 
     def eventFilter(self, watched, event):
         if (event.type() == QEvent.MouseButtonPress and event.button() == Qt.LeftButton
-                and self.day_detail and self.isVisible()):
+                and self.isVisible()):
             point = event.position().toPoint()
             if watched is self.list.viewport():
                 blank = self.list.itemAt(point) is None
             else:
                 blank = watched.childAt(point) is None
             if blank:
-                self.show_month()
+                if self.day_detail:
+                    self.show_month()
+                self.list.clearSelection()
+                self.list.setCurrentRow(-1)
+                self.calendar.findChild(QTableView).clearSelection()
                 return True
         return super().eventFilter(watched, event)
 
@@ -162,13 +241,8 @@ class DayAgenda(QWidget):
         try:
             events = (self.store.events_on(day) if self.day_detail
                       else self.store.events_in_month(year, month))
-            days = self.store.event_days()
-            for changed in self.marked_days ^ days:
-                date = QDate.fromString(changed, Qt.DateFormat.ISODate)
-                style = self.calendar.dateTextFormat(date)
-                style.setFontUnderline(changed in days)
-                self.calendar.setDateTextFormat(date, style)
-            self.marked_days = days
+            self.calendar.colors = self.store.event_colors()
+            self.calendar.updateCells()
         except sqlite3.Error as error:
             self.heading.setText(f"조회 실패 · {error}")
             self.update_buttons()
@@ -187,9 +261,27 @@ class DayAgenda(QWidget):
                 text = f"{event['event_date']}    {title}    {preview}".rstrip()
             item = QListWidgetItem(text, self.list)
             item.setData(Qt.ItemDataRole.UserRole, dict(event))
+            item.setData(Qt.AccessibleTextRole, ("완료 · " if event["completed"] else "") + text)
             if event["id"] == select_id:
                 self.list.setCurrentItem(item)
         self.update_buttons()
+
+    def event_menu(self, point):
+        item = self.list.itemAt(point)
+        if not item:
+            return
+        self.list.setCurrentItem(item)
+        original = item.data(Qt.UserRole)
+        menu = QMenu(self)
+        toggle = menu.addAction("완료 해제" if original["completed"] else "완료 표시")
+        chosen = menu.exec(self.list.viewport().mapToGlobal(point))
+        menu.deleteLater()
+        if chosen is toggle:
+            try:
+                self.store.set_event_completed(original, not original["completed"])
+            except sqlite3.Error as error:
+                QMessageBox.warning(self, "완료 상태 변경 실패", str(error))
+            self.refresh(original["id"])
 
     def update_buttons(self):
         selected = self.list.currentItem() is not None

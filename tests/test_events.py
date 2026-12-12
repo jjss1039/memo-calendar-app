@@ -5,7 +5,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from PySide6.QtCore import QCoreApplication, QDate, QEvent, QPoint, QTimer, Qt
-from PySide6.QtGui import QContextMenuEvent
+from PySide6.QtGui import QColor, QContextMenuEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialogButtonBox, QMessageBox, QTableView
 
@@ -49,6 +49,48 @@ class CalendarTests(unittest.TestCase):
         QTimer.singleShot(0, interact)
         button.click()
 
+    def test_colors_completion_and_deselection(self):
+        store = self.window.store
+
+        def create(dialog):
+            dialog.title.setText("첫 일정")
+            with patch("note_calendar.agenda.QColorDialog.getColor", return_value=QColor("#123abc")):
+                dialog.color_button.click()
+
+        self.submit(self.agenda.add, create)
+        colors = ["#123abc", "#c09011", "#853dad", "#987654"]
+        for color in colors[1:]:
+            store.save_event("추가", "", "2026-12-16", color=color)
+        self.agenda.show_month()
+        listing = self.agenda.list
+        self.assertEqual(self.calendar.marks(self.day), colors[:3])
+        self.assertEqual([listing.item(i).data(Qt.UserRole)["color"] for i in range(4)], colors)
+        for completed in (True, False):
+            actions = []
+            def choose():
+                menu = self.app.activePopupWidget()
+                action = menu.actions()[0]
+                actions.append(action.text())
+                menu.setActiveAction(action)
+                QTest.keyClick(menu, Qt.Key_Return)
+            QTimer.singleShot(0, choose)
+            point = listing.visualItemRect(listing.item(1)).center()
+            QApplication.sendEvent(listing.viewport(), QContextMenuEvent(
+                QContextMenuEvent.Mouse, point, listing.viewport().mapToGlobal(point)))
+            self.assertEqual(actions, ["완료 표시" if completed else "완료 해제"])
+            self.assertEqual(listing.item(1).data(Qt.UserRole)["completed"], completed)
+            self.assertEqual(store.events_on("2026-12-16")[1]["completed"], completed)
+            QTest.mouseClick(self.window.calendar_page, Qt.LeftButton, pos=QPoint(3, 3))
+            self.assertIsNone(listing.currentItem())
+            self.assertFalse(self.agenda.edit.isEnabled())
+            self.assertFalse(self.calendar.findChild(QTableView).selectedIndexes())
+        store.delete_event(store.events_on("2026-12-16")[0])
+        self.agenda.refresh()
+        self.assertEqual(self.calendar.marks(self.day), colors[1:])
+        self.window.resize(450, 420)
+        self.app.processEvents()
+        self.assertLess(self.calendar.geometry().bottom(), self.agenda.geometry().top())
+
     def test_move_edit_cancel_delete(self):
         self.click_date(self.day)
         target = QDate(2027, 1, 23)
@@ -59,14 +101,14 @@ class CalendarTests(unittest.TestCase):
         self.submit(self.agenda.add, create)
         self.assertEqual(self.agenda.list.currentItem().text(), "발표\n자료\n검토")
 
-        self.assertTrue(self.calendar.dateTextFormat(self.day).fontUnderline())
+        self.assertTrue(bool(self.calendar.marks(self.day)))
 
         def move(dialog):
             dialog.day.setText("2027-01-23")
             dialog.title.setText("변경된 발표")
         self.submit(self.agenda.edit, move)
-        self.assertFalse(self.calendar.dateTextFormat(self.day).fontUnderline())
-        self.assertTrue(self.calendar.dateTextFormat(target).fontUnderline())
+        self.assertFalse(bool(self.calendar.marks(self.day)))
+        self.assertTrue(bool(self.calendar.marks(target)))
         self.assertEqual(self.calendar.selectedDate(), target)
         self.assertEqual(self.agenda.list.currentItem().text(), "변경된 발표\n자료\n검토")
         self.click_date(self.day)
@@ -82,7 +124,7 @@ class CalendarTests(unittest.TestCase):
             self.agenda.remove.click()
         self.assertEqual(self.agenda.list.count(), 0)
         self.assertEqual(self.window.store.events_on("2027-01-23"), [])
-        self.assertFalse(self.calendar.dateTextFormat(target).fontUnderline())
+        self.assertFalse(bool(self.calendar.marks(target)))
 
     def test_required_fields_and_invalid_dates(self):
         store = self.window.store
@@ -226,7 +268,7 @@ class CalendarTests(unittest.TestCase):
         restored, = self.window.store.events_on("2028-02-29")
         self.assertIsNone(restored["source_note_id"])
         self.assertEqual(restored["title"], "발표 준비")
-        self.assertTrue(self.calendar.dateTextFormat(QDate(2028, 2, 29)).fontUnderline())
+        self.assertTrue(bool(self.calendar.marks(QDate(2028, 2, 29))))
 
     def test_underline_stays_until_last_event_removed(self):
         store = self.window.store
@@ -235,7 +277,7 @@ class CalendarTests(unittest.TestCase):
         for remaining in (True, False):
             store.delete_event(store.events_on("2026-12-16")[0])
             self.agenda.refresh()
-            self.assertEqual(self.calendar.dateTextFormat(self.day).fontUnderline(), remaining)
+            self.assertEqual(bool(self.calendar.marks(self.day)), remaining)
 
     def test_version_two_migration_preserves_old_event(self):
         db = self.window.store.db
@@ -255,6 +297,7 @@ class CalendarTests(unittest.TestCase):
         row, = upgraded.events_on("2026-12-16")
         self.assertEqual((row["id"], row["title"], row["description"], row["source_note_id"],
                           row["revision"], row["legacy_start_time"]), (42,"이전 일정","원문",1,4,"15:30"))
+        self.assertEqual((row["color"], row["completed"]), ("#17675c", 0))
         upgraded.save_event("새 일정", "", "2026-12-16")
 
     def test_version_one_upgrade_preserves_notes(self):

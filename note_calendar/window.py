@@ -16,7 +16,7 @@ from .folding import MemoBody
 from .folders import NoteList
 from .library_widgets import Breadcrumbs, TrashView
 from .storage import Store
-from .agenda import DayAgenda, EventDialog
+from .agenda import DayAgenda, EventCalendar, EventDialog
 from .theme import CARD_HEIGHT, CARD_WIDTH, STYLESHEET
 
 
@@ -189,8 +189,11 @@ class MainWindow(QMainWindow):
     def eventFilter(self, watched, event):
         if event.type() == QEvent.MouseButtonPress and event.button() == Qt.LeftButton:
             page = self.pages.currentWidget()
-            if watched in (page, self.status, self.position_label, self.breadcrumbs.widget(), self.tools):
-                if watched.childAt(event.position().toPoint()) is None:
+            point = event.position().toPoint()
+            if (watched in (page, self.status, self.position_label, self.breadcrumbs.widget(),
+                            self.tools, self.tools.replace_row, self.location, self.note_count)
+                    or (watched is self.recent and self.recent.tabAt(point) < 0)):
+                if watched.childAt(point) is None:
                     if page is self.library:
                         self.note_list.clearSelection()
                         self.note_list.setCurrentRow(-1)
@@ -364,6 +367,11 @@ class MainWindow(QMainWindow):
         super().resizeEvent(event)
         direction = QBoxLayout.TopToBottom if self.width() < 760 else QBoxLayout.LeftToRight
         self.library_header.setDirection(direction)
+        compact = self.height() < 540
+        self.calendar_title.setVisible(not compact)
+        layout = self.calendar_page.layout()
+        layout.setContentsMargins(*((16, 4, 16, 2) if compact else (26, 20, 26, 12)))
+        layout.setSpacing(4 if compact else 12)
 
     def set_search(self, text):
         with QSignalBlocker(self.search):
@@ -608,14 +616,18 @@ class MainWindow(QMainWindow):
 
     def build_calendar(self) -> QWidget:
         page, layout = self.page_layout()
-        layout.addWidget(label("캘린더", "PageTitle"))
-        calendar = QCalendarWidget()
+        self.calendar_title = label("캘린더", "PageTitle")
+        layout.addWidget(self.calendar_title)
+        calendar = EventCalendar()
+        calendar.setMinimumHeight(232)
         calendar.setObjectName("monthCalendar")
         calendar.setProperty("role", "Calendar")
         calendar.setLocale(QLocale("ko_KR"))
         calendar.setVerticalHeaderFormat(QCalendarWidget.VerticalHeaderFormat.NoVerticalHeader)
         layout.addWidget(calendar, 1)
         self.agenda = DayAgenda(self.store, calendar)
+        self.agenda.setMinimumHeight(78)
+        self.calendar_title.installEventFilter(self.agenda)
         page.installEventFilter(self.agenda)
         layout.addWidget(self.agenda, 1)
         return page
