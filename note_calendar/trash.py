@@ -42,10 +42,11 @@ class Trash:
         if kind == "folder":
             parent = row["parent_id"]
             name = row["name"]
-            folders = [dict(r) for r in self.db.execute("""WITH RECURSIVE tree AS (
-                SELECT * FROM folders WHERE id=? UNION ALL
-                SELECT f.* FROM folders f JOIN tree t ON t.id=f.parent_id)
-                SELECT * FROM tree""", (key,))]
+            folders = [dict(row)]
+            folders.extend(dict(r) for r in self.db.execute("""WITH RECURSIVE children AS (
+                SELECT * FROM folders WHERE parent_id=? UNION ALL
+                SELECT f.* FROM folders f JOIN children c ON c.id=f.parent_id)
+                SELECT * FROM children""", (key,)))
             notes = [dict(n, folder_id=f["id"]) for f in folders for n in self.store.notes(f["id"])]
         else:
             parent = self.store.note_folder(key)

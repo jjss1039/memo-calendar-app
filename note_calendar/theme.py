@@ -121,6 +121,37 @@ QPushButton[role="NavButton"]:disabled, QPushButton[role="BackButton"]:disabled 
     border-color: $line;
 }
 
+QScrollArea#Breadcrumbs, QWidget#PathBar {
+    background: $canvas;
+    border: none;
+}
+QPushButton[role="PathLink"] {
+    background: transparent;
+    color: $secondary;
+    border: 1px solid transparent;
+    padding: 1px 6px;
+}
+QPushButton[role="PathLink"][current="true"] {
+    color: $accent_dark;
+    font-weight: bold;
+}
+QPushButton[role="PathLink"]:hover, QPushButton[role="PathLink"]:focus {
+    background: $tint;
+    border-color: $line;
+}
+QTreeWidget#TrashList {
+    background: $surface;
+    border: 1px solid $line;
+    border-radius: 8px;
+}
+QTreeWidget#TrashList::item { padding: 8px 4px; }
+QTreeWidget#TrashList::item:selected { background: $tint; color: $text; }
+QTreeWidget#TrashList QHeaderView::section {
+    background: $hover;
+    border: none;
+    padding: 8px;
+    color: $secondary;
+}
 QListWidget[role="NoteList"] {
     background: $canvas;
     border: none;
