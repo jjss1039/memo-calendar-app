@@ -8,11 +8,12 @@ from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QBoxLayout, QButtonGroup, QCalendarWidget, QInputDialog, QFrame, QHBoxLayout,
     QLabel, QLineEdit, QListWidgetItem, QMainWindow, QMessageBox, QMenu, QTabBar,
-    QPushButton, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget,
+    QPushButton, QSizePolicy, QStackedWidget, QStyle, QVBoxLayout, QWidget,
 )
 
 from .folding import MemoBody
 from .folders import NoteList
+from .library_widgets import Breadcrumbs, TrashView
 from .storage import Store
 from .agenda import DayAgenda, EventDialog
 from .theme import CARD_HEIGHT, CARD_WIDTH, STYLESHEET
@@ -107,6 +108,8 @@ class MainWindow(QMainWindow):
         self.name_order.setNumericMode(True)
         self.name_order.setCaseSensitivity(Qt.CaseInsensitive)
         self.sort_order = self.store.sort_order()
+        self.descending = self.store.sort_descending(self.sort_order)
+        self.copied_notes = []
         self.folder_icon = NoteList.folder_icon()
         self.note_id = None
         self.revision = None
@@ -124,10 +127,12 @@ class MainWindow(QMainWindow):
         self.library = self.build_library()
         self.editor = self.build_editor()
         self.calendar_page = self.build_calendar()
-        for page in (self.library, self.editor, self.calendar_page):
+        self.trash_page = TrashView(self.store.trash)
+        for page in (self.library, self.editor, self.calendar_page, self.trash_page):
             self.pages.addWidget(page)
         layout.addWidget(self.pages)
         self.status = label("", "StatusLabel")
+        self.trash_page.message.connect(self.status.setText)
         self.status.setContentsMargins(26, 6, 16, 12)
         self.status.setWordWrap(True)
         self.status.installEventFilter(self.agenda)
@@ -180,6 +185,8 @@ class MainWindow(QMainWindow):
                 self.set_search(query)
                 if page == "editor":
                     opened = self.open_editor(note)
+                elif page == "trash":
+                    opened = self.show_trash()
                 elif page == "calendar":
                     opened = self.show_calendar()
                 else:
@@ -206,7 +213,10 @@ class MainWindow(QMainWindow):
         group = QButtonGroup(bar)
         self.notes_button = button("메모", "navNotes", "NavButton")
         self.calendar_button = button("캘린더", "navCalendar", "NavButton")
-        for nav in (self.notes_button, self.calendar_button):
+        self.trash_button = button("휴지통", "navTrash", "NavButton")
+        self.trash_button.setIcon(self.style().standardIcon(QStyle.SP_TrashIcon))
+        self.trash_button.clicked.connect(self.show_trash)
+        for nav in (self.notes_button, self.calendar_button, self.trash_button):
             nav.setCheckable(True)
             group.addButton(nav)
             row.addWidget(nav)
@@ -256,6 +266,11 @@ class MainWindow(QMainWindow):
             action = sort_menu.addAction(caption)
             action.setData(order)
             action.setCheckable(True)
+        sort_menu.addSeparator()
+        for direction, caption in (("asc", "오름차순"), ("desc", "내림차순")):
+            action = sort_menu.addAction(caption)
+            action.setData(direction)
+            action.setCheckable(True)
         sort_menu.triggered.connect(lambda action: self.change_sort(action.data()))
         self.sort_button.setMenu(sort_menu)
         header.addWidget(self.sort_button)
@@ -270,10 +285,17 @@ class MainWindow(QMainWindow):
         self.recent.setExpanding(False)
         self.recent.setElideMode(Qt.ElideRight)
         self.recent.setUsesScrollButtons(True)
-        self.recent.tabBarDoubleClicked.connect(self.open_recent)
+        self.recent.tabBarClicked.connect(self.open_recent)
         self.recent.tabCloseRequested.connect(self.close_recent)
         layout.addWidget(self.recent)
+        self.breadcrumbs = Breadcrumbs()
+        self.breadcrumbs.navigate.connect(self.go_folder)
+        layout.addWidget(self.breadcrumbs)
         self.note_list = NoteList()
+        self.note_list.setSelectionMode(QAbstractItemView.ExtendedSelection)
+        self.note_list.delete_requested.connect(lambda: self.trash_selected(confirm=False))
+        self.note_list.copy_requested.connect(self.copy_selected)
+        self.note_list.paste_requested.connect(self.paste_notes)
         self.note_list.setViewMode(NoteList.IconMode)
         self.note_list.setResizeMode(NoteList.Adjust)
         self.note_list.setMovement(NoteList.Static)
@@ -338,8 +360,12 @@ class MainWindow(QMainWindow):
 
     def change_sort(self, order):
         try:
-            self.store.set_sort_order(order)
-            self.sort_order = order
+            if order in ("asc", "desc"):
+                self.store.set_direction(self.sort_order, order == "desc")
+            else:
+                self.store.set_sort_order(order)
+                self.sort_order = order
+            self.descending = self.store.sort_descending(self.sort_order)
         except sqlite3.Error as error:
             self.status.setText(f"정렬 설정 저장 실패 · {error}")
             self.update_sort_menu()
@@ -347,8 +373,9 @@ class MainWindow(QMainWindow):
         self.show_library()
 
     def update_sort_menu(self):
+        direction = "desc" if self.descending else "asc"
         for action in self.sort_button.menu().actions():
-            action.setChecked(action.data() == self.sort_order)
+            action.setChecked(action.data() in (self.sort_order, direction))
 
     def create_note(self):
         self.search.clear()
@@ -364,12 +391,15 @@ class MainWindow(QMainWindow):
         menu = QMenu(self)
         folder = menu.addAction("새 폴더")
         note = menu.addAction("새 메모")
+        paste = menu.addAction("붙여넣기") if self.copied_notes else None
         chosen = menu.exec(position)
         menu.deleteLater()
         if chosen is folder:
             self.folder_dialog()
         elif chosen is note:
             self.create_note()
+        elif paste and chosen is paste:
+            self.paste_notes()
 
     def folder_dialog(self, folder=None):
         name, ok = QInputDialog.getText(self, "폴더 이름 변경" if folder else "폴더 생성",
@@ -405,56 +435,83 @@ class MainWindow(QMainWindow):
         kind = item.data(NoteList.kind_role)
         if kind == "parent":
             return
+        if not item.isSelected():
+            self.note_list.clearSelection()
+            self.note_list.setCurrentItem(item)
+            item.setSelected(True)
+        cards = self.note_list.selected_cards()
         row = item.data(Qt.UserRole)
         menu = QMenu(self)
-        pin = menu.addAction("상단 고정 해제" if row["pinned"] else "상단 고정")
-        rename = menu.addAction("이름 변경")
+        pinned = all(data["pinned"] for _, data in cards)
+        pin = menu.addAction("상단 고정 해제" if pinned else "상단 고정")
+        rename = menu.addAction("이름 변경") if len(cards) == 1 else None
+        copy = menu.addAction("복사") if all(k == "note" for k, _ in cards) else None
+        paste = menu.addAction("붙여넣기") if self.copied_notes else None
         remove = menu.addAction("삭제")
         chosen = menu.exec(self.note_list.viewport().mapToGlobal(point))
         menu.deleteLater()
+        if chosen is None:
+            return
         if chosen is pin:
             try:
-                self.store.set_pinned(kind, row["id"], not row["pinned"])
+                self.store.pin_cards([(k, data["id"]) for k, data in cards], not pinned)
             except sqlite3.Error as error:
                 self.status.setText(f"고정 설정 실패 · {error}")
                 return
             self.show_library()
-            return
-        if chosen is rename:
+        elif chosen is rename:
             if kind == "folder":
                 self.folder_dialog(row)
             else:
                 self.rename_note(row)
-            return
-        if chosen is not remove:
-            return
-        if kind == "folder":
-            prompt = f"‘{row['name']}’ 폴더를 삭제할까요? 안의 메모와 하위 폴더는 한 단계 위로 이동합니다."
-        else:
-            title = row["title"].strip() or "제목 없는 메모"
-            prompt = f"‘{title}’ 메모를 삭제할까요?"
-        if QMessageBox.question(self, "삭제", prompt, QMessageBox.Yes | QMessageBox.No,
-                                QMessageBox.No) != QMessageBox.Yes:
+        elif chosen is copy:
+            self.copy_selected()
+        elif chosen is paste:
+            self.paste_notes()
+        elif chosen is remove:
+            self.trash_selected()
+
+    def copy_selected(self):
+        cards = self.note_list.selected_cards()
+        if not cards or any(kind != "note" for kind, _ in cards):
             return
         try:
-            if kind == "folder":
-                self.store.delete_folder(row)
-            else:
-                self.store.delete(row["id"], row["revision"])
-        except sqlite3.IntegrityError:
-            self.status.setText("상위 위치에 같은 이름의 폴더가 있습니다. 이름을 바꾼 뒤 삭제해 주세요.")
-            return
+            self.copied_notes = self.store.copy_notes(cards)
+            self.status.setText(f"메모 {len(cards)}개를 복사했습니다.")
         except sqlite3.Error as error:
-            self.status.setText(f"삭제 실패 · {error}")
+            self.status.setText(f"복사 실패 · {error}")
+
+    def paste_notes(self):
+        if not self.copied_notes:
+            return
+        try:
+            self.store.paste_notes(self.copied_notes, self.folder_id)
+        except sqlite3.Error as error:
+            self.status.setText(f"붙여넣기 실패 · {error}")
+            return
+        self.set_search("")
+        self.show_library()
+        self.status.setText(f"메모 {len(self.copied_notes)}개를 붙여넣었습니다.")
+
+    def trash_selected(self, *, confirm=True):
+        cards = self.note_list.selected_cards()
+        if not cards:
+            return
+        if confirm and QMessageBox.question(
+                self, "휴지통으로 이동", f"선택한 항목 {len(cards)}개를 휴지통으로 옮길까요?",
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+            return
+        try:
+            self.store.trash.move(cards)
+        except sqlite3.Error as error:
+            self.status.setText(f"휴지통 이동 실패 · {error}")
             return
         self.show_library()
+        self.status.setText("휴지통으로 옮겼습니다.")
 
-    def move_card(self, kind, key, folder_id):
+    def move_card(self, cards, folder_id):
         try:
-            if kind == "folder":
-                self.store.move_folder(key, folder_id)
-            else:
-                self.store.move_note(key, folder_id)
+            self.store.move_cards(cards, folder_id)
         except sqlite3.IntegrityError:
             self.status.setText("이동할 위치의 폴더 이름 또는 존재 여부를 확인해 주세요.")
             return
@@ -510,9 +567,13 @@ class MainWindow(QMainWindow):
         if item.data(NoteList.kind_role) == "note":
             self.open_editor(row)
         else:
-            self.folder_id = row["id"]
-            self.set_search("")
-            self.show_library()
+            self.go_folder(row["id"])
+
+    def go_folder(self, folder_id):
+        self.folder_id = folder_id
+        self.set_search("")
+        self.show_library()
+        self.note_list.setFocus()
 
     def open_editor(self, note):
         if not self.flush_editor():
@@ -587,8 +648,10 @@ class MainWindow(QMainWindow):
         self.body_input.setFocus()
 
     def delete_note(self):
-        if QMessageBox.question(self, "메모 삭제", "이 메모를 삭제할까요?",
+        if QMessageBox.question(self, "휴지통으로 이동", "이 메모를 휴지통으로 옮길까요?",
                                 QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+            return
+        if not self.flush_editor():
             return
         try:
             self.store.delete(self.note_id, self.revision)
@@ -609,6 +672,7 @@ class MainWindow(QMainWindow):
             current = self.store.folder(self.folder_id)
             if current is None:
                 self.folder_id = None
+            path = self.store.folder_path(self.folder_id)
             query = self.search.text().strip()
             if query:
                 folders, notes = self.store.search_names(self.folder_id, query)
@@ -625,6 +689,7 @@ class MainWindow(QMainWindow):
         self.note_list.clear()
         self.update_sort_menu()
         self.location.set_full_text(current["name"] if current else "내 메모")
+        self.breadcrumbs.set_path(path)
         if current and not query:
             self.add_card("parent", {"id": current["parent_id"]}, "‹ 상위 폴더로")
         for folder in self.sorted_rows(folders, "name"):
@@ -642,10 +707,15 @@ class MainWindow(QMainWindow):
         return True
 
     def sorted_rows(self, rows, field):
-        if self.sort_order == "name":
-            return sorted(rows, key=lambda row: (
-                not row["pinned"], self.name_order.sortKey(row[field].strip() or "제목 없는 메모"), row["id"]))
-        return sorted(rows, key=lambda row: (row["pinned"], row["updated_at"], row["id"]), reverse=True)
+        def sort_key(row):
+            if self.sort_order == "name":
+                value = self.name_order.sortKey(row[field].strip() or "제목 없는 메모")
+            else:
+                value = row["updated_at"]
+            return value, row["id"]
+
+        ordered = sorted(rows, key=sort_key, reverse=self.descending)
+        return sorted(ordered, key=lambda row: not row["pinned"])
 
     def add_card(self, kind, row, title):
         item = QListWidgetItem(self.note_list)
@@ -663,6 +733,19 @@ class MainWindow(QMainWindow):
             card = library_card(title, row["updated_at"] if kind == "folder" else "",
                                 icon=self.folder_icon, pinned=pinned)
         self.note_list.setItemWidget(item, card)
+
+    def show_trash(self):
+        if not self.flush_editor():
+            return False
+        try:
+            self.trash_page.refresh()
+        except sqlite3.Error as error:
+            self.status.setText(f"휴지통 열기 실패 · {error}")
+            return False
+        self.pages.setCurrentWidget(self.trash_page)
+        self.trash_button.setChecked(True)
+        self.record_page("trash")
+        return True
 
     def show_calendar(self):
         if self.flush_editor():

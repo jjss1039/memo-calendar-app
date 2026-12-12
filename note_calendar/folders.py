@@ -1,7 +1,7 @@
 """같은 격자에서 메모를 폴더 또는 상위 위치로 옮긴다."""
 
-from PySide6.QtCore import QMimeData, Qt, Signal
-from PySide6.QtGui import QColor, QDrag, QIcon, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtCore import QItemSelection, QItemSelectionModel, QMimeData, Qt, Signal
+from PySide6.QtGui import QColor, QDrag, QIcon, QKeySequence, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import QListWidget
 
 
@@ -9,8 +9,25 @@ class NoteList(QListWidget):
     mime_type = "application/x-notecalendar-card"
 
     kind_role = Qt.UserRole + 1
-    move_requested = Signal(str, int, object)
+    move_requested = Signal(object, object)
     open_requested = Signal(object)
+    delete_requested = Signal()
+    copy_requested = Signal()
+    paste_requested = Signal()
+
+    def __init__(self):
+        super().__init__()
+        self.anchor_row = -1
+        self.drag_cards = []
+
+    def clear(self):
+        self.anchor_row = -1
+        super().clear()
+
+    def selected_cards(self):
+        return [(item.data(self.kind_role), item.data(Qt.UserRole))
+                for item in sorted(self.selectedItems(), key=self.row)
+                if item.data(self.kind_role) != "parent"]
 
     def mouseDoubleClickEvent(self, event):
         item = self.itemAt(event.position().toPoint())
@@ -21,6 +38,15 @@ class NoteList(QListWidget):
         super().mouseDoubleClickEvent(event)
 
     def keyPressEvent(self, event):
+        if event.matches(QKeySequence.Copy):
+            self.copy_requested.emit()
+            return
+        if event.matches(QKeySequence.Paste):
+            self.paste_requested.emit()
+            return
+        if event.key() == Qt.Key_Delete:
+            self.delete_requested.emit()
+            return
         if event.key() in (Qt.Key_Return, Qt.Key_Enter) and self.currentItem():
             self.open_requested.emit(self.currentItem())
             return
@@ -28,6 +54,20 @@ class NoteList(QListWidget):
 
     def mousePressEvent(self, event):
         self.press_point = event.position().toPoint()
+        item = self.itemAt(self.press_point)
+        if item and event.button() == Qt.LeftButton:
+            if event.modifiers() & Qt.ShiftModifier and self.currentItem():
+                anchor = self.anchor_row if self.anchor_row >= 0 else self.currentRow()
+                first, last = sorted((anchor, self.row(item)))
+                selection = QItemSelection(self.model().index(first, 0), self.model().index(last, 0))
+                mode = QItemSelectionModel.ClearAndSelect
+                if event.modifiers() & Qt.ControlModifier:
+                    mode = QItemSelectionModel.Select
+                self.selectionModel().select(selection, mode)
+                self.setCurrentItem(item, QItemSelectionModel.NoUpdate)
+                event.accept()
+                return
+            self.anchor_row = self.row(item)
         super().mousePressEvent(event)
 
     def startDrag(self, supported_actions):
@@ -35,6 +75,7 @@ class NoteList(QListWidget):
         if item is None or item.data(self.kind_role) == "parent":
             return
         kind, key = item.data(self.kind_role), item.data(Qt.UserRole)["id"]
+        self.drag_cards = self.selected_cards()
         mime = QMimeData()
         mime.setData(self.mime_type, f"{kind}:{key}".encode("ascii"))
         drag = QDrag(self)
@@ -50,6 +91,7 @@ class NoteList(QListWidget):
         rect = self.visualItemRect(item)
         drag.setHotSpot(getattr(self, "press_point", rect.center()) - rect.topLeft())
         drag.exec(Qt.MoveAction)
+        self.drag_cards = []
         drag.deleteLater()
 
     @staticmethod
@@ -92,11 +134,11 @@ class NoteList(QListWidget):
         target = self.itemAt(event.position().toPoint())
         if not self.accepts(event) or not target or target.data(self.kind_role) == "note":
             return None
-        kind, key = bytes(event.mimeData().data(self.mime_type)).decode("ascii").split(":")
         destination = target.data(Qt.UserRole)["id"]
-        if kind == "folder" and int(key) == destination:
+        if not self.drag_cards or any(kind == "folder" and row["id"] == destination
+                                      for kind, row in self.drag_cards):
             return None
-        return kind, int(key), destination
+        return self.drag_cards, destination
 
     def dragMoveEvent(self, event):
         if self.drop_target(event) is None:

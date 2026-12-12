@@ -6,7 +6,7 @@ from unittest.mock import patch
 from PySide6.QtCore import QCoreApplication, QEvent, QPoint, QPointF, Qt, QTimer
 from PySide6.QtGui import QContextMenuEvent, QDrag, QDragEnterEvent, QDragMoveEvent, QDropEvent, QTextCursor
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QInputDialog, QMessageBox, QTabBar
+from PySide6.QtWidgets import QApplication, QInputDialog, QMessageBox, QPushButton, QTabBar
 
 from note_calendar.window import MainWindow
 
@@ -233,7 +233,7 @@ class OrganizerTests(unittest.TestCase):
         note = next(n for n in w.drafts if n["title"] == "3")
         w.open_editor(note)
         w.show_library()
-        QTest.mouseDClick(w.recent, Qt.LeftButton, pos=w.recent.tabRect(0).center())
+        QTest.mouseClick(w.recent, Qt.LeftButton, pos=w.recent.tabRect(0).center())
         self.assertIs(w.pages.currentWidget(), w.editor)
         self.assertEqual(w.title_input.text(), "3")
 
@@ -345,16 +345,24 @@ class OrganizerTests(unittest.TestCase):
             QTimer.singleShot(0, choose)
             with patch.object(QMessageBox, "question", return_value=answer):
                 w.card_menu(w.note_list.visualItemRect(item).center())
-            self.assertEqual(menus, ["상단 고정", "이름 변경", "삭제"])
+            self.assertNotIn("붙여넣기", menus)
+            self.assertEqual(menus[-1], "삭제")
         delete_at(0, QMessageBox.No)
         self.assertEqual(len(w.store.folders()), 1)
         delete_at(0, QMessageBox.Yes)
         self.assertEqual(w.store.folders(), [])
-        self.assertEqual(len(w.drafts), 2)
-        index = next(i for i, n in enumerate(w.drafts) if n["id"] == note["id"])
+        self.assertEqual(len(w.drafts), 1)
+        w.trash_button.click()
+        listing = w.trash_page.listing
+        listing.setCurrentItem(listing.topLevelItem(0))
+        w.trash_page.restore_button.click()
+        w.notes_button.click()
+        w.open_card(w.note_list.item(0))
+        self.assertEqual(w.drafts[0]["id"], note["id"])
+        index = 1
         delete_at(index, QMessageBox.No)
         delete_at(index, QMessageBox.Yes)
-        self.assertEqual(len(w.drafts), 1)
+        self.assertEqual(len(w.drafts), 0)
         self.assertIsNone(w.store.events_on("2026-12-16")[0]["source_note_id"])
 
     def test_sort_menu_orders_folders_then_notes_and_restores_choice(self):
@@ -508,3 +516,97 @@ class OrganizerTests(unittest.TestCase):
         saved = w.store.note(key)
         self.assertEqual((saved["title"], saved["body"]), ("바꾼 제목", "한 줄\n다음 줄"))
         self.assertEqual(tuple(w.store.fold_ranges(key, revision + 1)[0]), (0, 1, 1))
+
+    def click_grid(self, index, modifier=Qt.NoModifier):
+        grid = self.win.note_list
+        item = grid.item(index)
+        grid.scrollToItem(item)
+        self.app.processEvents()
+        QTest.mouseClick(grid.viewport(), Qt.LeftButton, modifier, grid.visualItemRect(item).center())
+
+    def test_breadcrumb_jump_and_sort_direction_per_field(self):
+        w = self.win
+        top = w.store.name_folder("대학교")
+        year = w.store.name_folder("2학년", parent_id=top)
+        term = w.store.name_folder("기말고사", parent_id=year)
+        w.go_folder(term)
+        self.app.processEvents()
+        links = w.breadcrumbs.findChildren(QPushButton)
+        self.assertEqual([button.text() for button in links if button.isVisible()],
+                         ["내 메모", "대학교", "2학년", "기말고사"])
+        QTest.mouseClick(next(b for b in links if b.text() == "대학교"), Qt.LeftButton)
+        self.assertEqual(w.folder_id, top)
+        w.go_folder(None)
+        for name in ("M", "A", "Z"):
+            w.store.name_folder(name)
+        w.store.set_pinned("folder", top, True)
+        w.change_sort("name")
+        menu = w.sort_button.menu()
+        next(a for a in menu.actions() if a.text() == "내림차순").trigger()
+        grid = w.note_list
+        self.assertEqual([grid.item(i).data(Qt.UserRole)["name"] for i in range(4)],
+                         ["대학교", "Z", "M", "A"])
+        w.change_sort("modified")
+        next(a for a in menu.actions() if a.text() == "오름차순").trigger()
+        self.assertFalse(w.descending)
+        self.stop()
+        self.start()
+        self.assertFalse(self.win.descending)
+        self.win.change_sort("name")
+        self.assertTrue(self.win.descending)
+
+    def test_ctrl_and_shift_select_delete_restore_empty(self):
+        w = self.win
+        w.store.name_folder("선택 폴더")
+        for i in range(6):
+            w.store.save(None, None, str(i), "")
+        w.show_library()
+        grid = w.note_list
+        self.click_grid(0)
+        self.click_grid(2, Qt.ControlModifier)
+        self.assertEqual([grid.row(i) for i in grid.selectedItems()], [0, 2])
+        self.click_grid(2, Qt.ControlModifier)
+        self.assertEqual(len(grid.selectedItems()), 1)
+        self.click_grid(0)
+        self.click_grid(5, Qt.ShiftModifier)
+        self.assertEqual(sorted(grid.row(i) for i in grid.selectedItems()), list(range(6)))
+        QTest.keyClick(grid, Qt.Key_Delete)
+        self.assertEqual(grid.count(), 3)
+        w.trash_button.click()
+        view = w.trash_page
+        self.assertEqual(view.listing.topLevelItemCount(), 6)
+        view.listing.selectAll()
+        view.restore_button.click()
+        self.assertEqual(view.listing.topLevelItemCount(), 0)
+        w.notes_button.click()
+        self.assertEqual(grid.count(), 9)
+        self.click_grid(0)
+        QTest.keyClick(grid, Qt.Key_Delete)
+        w.trash_button.click()
+        with patch.object(QMessageBox,"question",return_value=QMessageBox.No):
+            view.empty_button.click()
+        self.assertEqual(len(w.store.trash.entries()), 1)
+        with patch.object(QMessageBox,"question",return_value=QMessageBox.Yes):
+            view.empty_button.click()
+        self.assertEqual(w.store.trash.entries(), [])
+
+    def test_copy_paste_shortcuts_menu_and_fold_snapshot(self):
+        w = self.win
+        folder = w.store.name_folder("붙여넣기")
+        key, rev = w.store.save(None,None,"접기","처음\n내용",folds=[(0,1,True)])
+        w.show_library()
+        grid = w.note_list
+        self.click_grid(1)
+        self.click_grid(2, Qt.ControlModifier)
+        QTest.keyClick(grid, Qt.Key_C, Qt.ControlModifier)
+        w.store.save(key,rev,"편집","수정한 내용")
+        w.go_folder(folder)
+        QTest.keyClick(grid, Qt.Key_V, Qt.ControlModifier)
+        self.assertEqual(len(w.drafts), 2)
+        saved = next(n for n in w.drafts if n["title"] == "접기")
+        self.assertNotEqual(saved["id"], key)
+        self.assertEqual(saved["body"], "처음\n내용")
+        self.assertEqual(tuple(w.store.fold_ranges(saved["id"], saved["revision"])[0]), (0,1,1))
+        self.choose_library_action(grid.visualItemRect(grid.item(1)).center(), "복사")
+        self.choose_library_action(QPoint(2,2), "붙여넣기")
+        self.assertEqual(len(w.drafts), 3)
