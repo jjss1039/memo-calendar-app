@@ -45,6 +45,11 @@ class Store:
                     self.db.execute("ALTER TABLE notes DROP COLUMN category_id")
                     self.db.execute("DROP TABLE categories")
                 self.initialize_folders()
+                for table in ("folders", "notes"):
+                    fields = self.db.execute(f"PRAGMA table_info({table})")
+                    if not any(field["name"] == "pinned" for field in fields):
+                        self.db.execute(f"""ALTER TABLE {table} ADD COLUMN pinned
+                            INTEGER NOT NULL DEFAULT 0 CHECK(pinned IN (0,1))""")
                 self.db.execute("""CREATE TABLE IF NOT EXISTS recent_notes (
                     seq INTEGER PRIMARY KEY, note_id INTEGER NOT NULL UNIQUE
                     REFERENCES notes(id) ON DELETE CASCADE)""")
@@ -98,6 +103,13 @@ class Store:
     def sort_order(self):
         row = self.db.execute("SELECT sort_order FROM library_settings WHERE id=1").fetchone()
         return row[0] if row else "modified"
+
+    def set_pinned(self, kind, key, pinned):
+        table = {"folder": "folders", "note": "notes"}[kind]
+        with self.db:
+            cursor = self.db.execute(f"UPDATE {table} SET pinned=? WHERE id=?", (pinned, key))
+            if not cursor.rowcount:
+                raise sqlite3.DatabaseError("이미 삭제된 항목입니다.")
 
     def set_sort_order(self, order):
         with self.db:

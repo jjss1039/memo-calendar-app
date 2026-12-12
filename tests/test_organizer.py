@@ -33,6 +33,60 @@ class OrganizerTests(unittest.TestCase):
         self.win.deleteLater()
         QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
 
+    def choose_library_action(self, point, caption):
+        grid = self.win.note_list
+        chosen = []
+
+        def choose():
+            menu = self.app.activePopupWidget()
+            for action in menu.actions():
+                if action.text() == caption:
+                    chosen.append(action.text())
+                    menu.setActiveAction(action)
+                    QTest.keyClick(menu, Qt.Key_Return)
+                    return
+            menu.close()
+
+        QTimer.singleShot(0, choose)
+        QApplication.sendEvent(grid.viewport(), QContextMenuEvent(
+            QContextMenuEvent.Mouse, point, grid.viewport().mapToGlobal(point)))
+        self.assertEqual(chosen, [caption])
+
+    def test_pin_priority_per_kind_and_persistence(self):
+        w = self.win
+        for note in w.drafts:
+            w.store.delete(note["id"], note["revision"])
+        for title in ("B", "C", "A"):
+            w.store.name_folder(title)
+            w.store.save(None, None, title, "")
+        w.change_sort("name")
+
+        def pin_at(index, caption):
+            grid = self.win.note_list
+            item = grid.item(index)
+            grid.scrollToItem(item)
+            self.app.processEvents()
+            self.choose_library_action(grid.visualItemRect(item).center(), caption)
+
+        def order():
+            grid = self.win.note_list
+            rows = [grid.item(i).data(Qt.UserRole) for i in range(grid.count())]
+            return [row.get("name", row.get("title")) for row in rows]
+
+        before = [(n["revision"], n["updated_at"]) for n in w.store.notes()]
+        for index in (2, 2, 5, 5):
+            pin_at(index, "상단 고정")
+        self.assertEqual(order(), ["B", "C", "A", "B", "C", "A"])
+        self.assertEqual(before, [(n["revision"], n["updated_at"]) for n in w.store.notes()])
+        w.change_sort("modified")
+        self.assertEqual(order(), ["C", "B", "A", "C", "B", "A"])
+        self.stop()
+        self.start()
+        self.assertEqual(order(), ["C", "B", "A", "C", "B", "A"])
+        pin_at(0, "상단 고정 해제")
+        pin_at(3, "상단 고정 해제")
+        self.assertEqual(order(), ["B", "A", "C", "B", "A", "C"])
+
     def test_fold_menu_toggle_and_restore(self):
         w = self.win
         w.open_editor(None)
@@ -237,7 +291,7 @@ class OrganizerTests(unittest.TestCase):
             QTimer.singleShot(0, choose)
             with patch.object(QMessageBox, "question", return_value=answer):
                 w.card_menu(w.note_list.visualItemRect(item).center())
-            self.assertEqual(menus, ["이름 변경", "삭제"])
+            self.assertEqual(menus, ["상단 고정", "이름 변경", "삭제"])
         delete_at(0, QMessageBox.No)
         self.assertEqual(len(w.store.folders()), 1)
         delete_at(0, QMessageBox.Yes)

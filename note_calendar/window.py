@@ -55,7 +55,7 @@ class CardLine(QLabel):
         ))
 
 
-def library_card(title_text, modified="", body=None, icon=None) -> QWidget:
+def library_card(title_text, modified="", body=None, icon=None, *, pinned=False) -> QWidget:
     card = QWidget()
     card.setObjectName("NoteCard")
     # 카드 안의 글자를 눌러도 목록 항목이 클릭을 받는다.
@@ -77,12 +77,17 @@ def library_card(title_text, modified="", body=None, icon=None) -> QWidget:
     title = CardLine(title_text, "CardTitle")
     title.setAlignment(Qt.AlignCenter)
     layout.addWidget(title)
-    if modified:
+    if modified or pinned:
+        details = QHBoxLayout()
+        details.setAlignment(Qt.AlignCenter)
+        if pinned:
+            details.addWidget(label("고정", "Pinned"))
         local = QDateTime.fromString(modified, Qt.ISODateWithMs).toLocalTime()
-        date_line = label(local.toString("yyyy-MM-dd"), "CardDate")
-        date_line.setAlignment(Qt.AlignCenter)
-        date_line.setToolTip(local.toString("yyyy-MM-dd HH:mm"))
-        layout.addWidget(date_line)
+        if local.isValid():
+            date_line = label(local.toString("yyyy-MM-dd"), "CardDate")
+            date_line.setToolTip(local.toString("yyyy-MM-dd HH:mm"))
+            details.addWidget(date_line)
+        layout.addLayout(details)
     return card
 
 
@@ -340,10 +345,19 @@ class MainWindow(QMainWindow):
             return
         row = item.data(Qt.UserRole)
         menu = QMenu(self)
+        pin = menu.addAction("상단 고정 해제" if row["pinned"] else "상단 고정")
         rename = menu.addAction("이름 변경")
         remove = menu.addAction("삭제")
         chosen = menu.exec(self.note_list.viewport().mapToGlobal(point))
         menu.deleteLater()
+        if chosen is pin:
+            try:
+                self.store.set_pinned(kind, row["id"], not row["pinned"])
+            except sqlite3.Error as error:
+                self.status.setText(f"고정 설정 실패 · {error}")
+                return
+            self.show_library()
+            return
         if chosen is rename:
             if kind == "folder":
                 self.folder_dialog(row)
@@ -556,21 +570,24 @@ class MainWindow(QMainWindow):
     def sorted_rows(self, rows, field):
         if self.sort_order == "name":
             return sorted(rows, key=lambda row: (
-                self.name_order.sortKey(row[field].strip() or "제목 없는 메모"), row["id"]))
-        return sorted(rows, key=lambda row: (row["updated_at"], row["id"]), reverse=True)
+                not row["pinned"], self.name_order.sortKey(row[field].strip() or "제목 없는 메모"), row["id"]))
+        return sorted(rows, key=lambda row: (row["pinned"], row["updated_at"], row["id"]), reverse=True)
 
     def add_card(self, kind, row, title):
         item = QListWidgetItem(self.note_list)
         item.setSizeHint(QSize(CARD_WIDTH, CARD_HEIGHT))
         item.setData(NoteList.kind_role, kind)
         item.setData(Qt.UserRole, dict(row))
-        item.setData(Qt.AccessibleTextRole, f"폴더 {title}" if kind == "folder" else title)
+        pinned = kind != "parent" and row["pinned"]
+        description = f"폴더 {title}" if kind == "folder" else title
+        item.setData(Qt.AccessibleTextRole, f"고정, {description}" if pinned else description)
         if kind == "note":
-            card = library_card(title, row["updated_at"], body=row["body"])
+            card = library_card(title, row["updated_at"], body=row["body"], pinned=pinned)
             if row["id"] == self.note_id:
                 self.note_list.setCurrentItem(item)
         else:
-            card = library_card(title, row["updated_at"] if kind == "folder" else "", icon=self.folder_icon)
+            card = library_card(title, row["updated_at"] if kind == "folder" else "",
+                                icon=self.folder_icon, pinned=pinned)
         self.note_list.setItemWidget(item, card)
 
     def show_calendar(self):

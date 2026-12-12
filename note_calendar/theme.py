@@ -153,6 +153,14 @@ QLabel#CardDate {
     font-size: 12px;
     color: $secondary;
 }
+QLabel#Pinned {
+    color: $accent_dark;
+    background: $tint;
+    border-radius: 4px;
+    padding: 1px 5px;
+    font-size: 12px;
+    font-weight: bold;
+}
 QLabel#CardTitle {
     font-size: 15px;
     font-weight: bold;
