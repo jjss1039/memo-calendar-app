@@ -7,6 +7,7 @@ from PySide6.QtGui import QColor, QContextMenuEvent, QPainter, QTextCharFormat, 
 from PySide6.QtWidgets import QToolButton, QWidget, QWidgetAction
 
 from .canvas import CanvasEdit
+from .event_links import EventLinks
 from .format_bar import FormatBar
 
 
@@ -50,6 +51,7 @@ class MemoBody(CanvasEdit):
         super().__init__()
         self.setAcceptRichText(False)
         self.regions = []
+        self.links = EventLinks(self)
         self.numbers = LineNumbers(self)
         self.document().blockCountChanged.connect(self.update_margin)
         self.update_margin()
@@ -171,6 +173,7 @@ class MemoBody(CanvasEdit):
         super().keyPressEvent(event)
 
     def set_note(self, body, ranges, rich_body=None, ink=None):
+        self.links.sync([], reset=True)
         self.ink.load(None)
         self.set_zoom(100)
         self.wheel_delta = 0
@@ -245,12 +248,19 @@ class MemoBody(CanvasEdit):
             region.button.setGeometry(view.left()-self.margin, view.top()+top, self.margin, height)
             region.button.setVisible(region.first.block().isVisible() and -height < top < view.height())
 
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if self.links.spans:
+            painter = QPainter(self.viewport())
+            self.links.paint(painter)
+            painter.end()
+
     def contextMenuEvent(self, event):
         if self.pen_mode:
             event.accept()
             return
         cursor = self.textCursor()
-        text = cursor.selectedText().replace("\u2029", "\n")
+        text = cursor.selection().toPlainText()
         point = event.pos() + QPoint(self.horizontalScrollBar().value(), self.verticalScrollBar().value())
         hit = self.document().documentLayout().hitTest(point, Qt.ExactHit)
         if hit < 0:

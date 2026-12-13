@@ -52,6 +52,12 @@ class Store:
                     self.db.execute("ALTER TABLE notes DROP COLUMN category_id")
                     self.db.execute("DROP TABLE categories")
                 fields = {r["name"] for r in self.db.execute("PRAGMA table_info(events)")}
+                if "source_start" not in fields:
+                    self.db.execute("ALTER TABLE events ADD COLUMN source_start INTEGER")
+                if "source_text" not in fields:
+                    self.db.execute("ALTER TABLE events ADD COLUMN source_text TEXT")
+                    self.db.execute("UPDATE events SET source_text=description WHERE source_note_id IS NOT NULL")
+                self.db.execute("CREATE INDEX IF NOT EXISTS events_by_source ON events(source_note_id)")
                 if "color" not in fields:
                     self.db.execute(f"ALTER TABLE events ADD COLUMN color TEXT NOT NULL DEFAULT '{DEFAULT_EVENT_COLOR}'")
                 if "completed" not in fields:
@@ -151,6 +157,10 @@ class Store:
         return self.db.execute("""SELECT notes.* FROM events
             JOIN notes ON notes.id=events.source_note_id WHERE events.id=?""", (event_id,)).fetchone()
 
+    def event_links(self, note_id):
+        return self.db.execute("""SELECT id,source_start,COALESCE(source_text,description) AS source_text
+            FROM events WHERE source_note_id=? ORDER BY id""", (note_id,)).fetchall()
+
     def events_on(self, day):
         return self.db.execute("""SELECT * FROM events WHERE event_date=?
             ORDER BY id""", (day,)).fetchall()
@@ -177,7 +187,8 @@ class Store:
                 WHERE id=? AND revision=?""", (completed, original["id"], original["revision"]))
             self.check_event_revision(cursor)
 
-    def save_event(self, title, description, day, original=None, *, source_note_id=None, color=None):
+    def save_event(self, title, description, day, original=None, *, source_note_id=None, color=None,
+                   source_start=None, source_text=None):
         title = title.strip()
         if not title:
             raise ValueError("일정 제목을 입력해 주세요.")
@@ -193,8 +204,11 @@ class Store:
         values = (title, description, day, color)
         with self.db:
             if original is None:
-                return self.db.execute("""INSERT INTO events(title,description,event_date,color,source_note_id)
-                    VALUES (?,?,?,?,?)""", (*values, source_note_id)).lastrowid
+                if source_note_id is not None and source_text is None:
+                    source_text = description
+                return self.db.execute("""INSERT INTO events(
+                    title,description,event_date,color,source_note_id,source_start,source_text)
+                    VALUES (?,?,?,?,?,?,?)""", (*values, source_note_id, source_start, source_text)).lastrowid
             cursor = self.db.execute("""UPDATE events SET title=?,description=?,event_date=?,color=?,
                 revision=revision+1 WHERE id=? AND revision=?""",
                 (*values, original["id"], original["revision"]))
@@ -354,7 +368,7 @@ class Store:
             WHERE ?=-1 OR folder_id IS ? ORDER BY updated_at DESC, notes.id DESC""",
             (folder_id, folder_id)).fetchall()
 
-    def save(self, note_id, revision, title, body, *, folds=(), folder_id=None, rich_body=None, ink=None):
+    def save(self, note_id, revision, title, body, *, folds=(), folder_id=None, rich_body=None, ink=None, links=()):
         with self.db:
             if note_id is None:
                 cursor = self.db.execute(
@@ -373,6 +387,10 @@ class Store:
             self.db.execute("DELETE FROM folds WHERE note_id=?", (note_id,))
             self.db.executemany("INSERT INTO folds VALUES (?,?,?,?,?)",
                                 [(note_id, revision+1, *region) for region in folds])
+            # 본문과 연결 위치는 함께 저장한다. 일정 자체의 편집 버전은 바뀌지 않는다.
+            self.db.executemany("""UPDATE events SET source_start=?,source_text=?
+                WHERE id=? AND source_note_id=?""",
+                [(start, text, event_id, note_id) for event_id, start, text in links])
             return note_id, revision + 1
 
     def delete(self, note_id, revision):

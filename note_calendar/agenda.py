@@ -45,11 +45,13 @@ class EventCalendar(QCalendarWidget):
 
 
 class EventDialog(QDialog):
-    def __init__(self, store, day, original, parent, *, source_note_id=None, selection=""):
+    def __init__(self, store, day, original, parent, *, source_note_id=None, selection="", source_start=None):
         super().__init__(parent)
         self.store = store
         self.original = original
         self.source_note_id = source_note_id
+        self.source_start = source_start
+        self.source_text = selection if source_note_id is not None else None
         self.event_id = None
         self.setWindowTitle("일정 수정" if original else "새 일정")
         self.resize(400, 360)
@@ -119,7 +121,8 @@ class EventDialog(QDialog):
         try:
             self.event_id = self.store.save_event(
                 self.title.text(), self.description.toPlainText(),
-                self.day.text().strip(), self.original, source_note_id=self.source_note_id, color=self.color)
+                self.day.text().strip(), self.original, source_note_id=self.source_note_id, color=self.color,
+                source_start=self.source_start, source_text=self.source_text)
         except (ValueError, sqlite3.Error) as error:
             self.error.setText(str(error))
             return

@@ -307,6 +307,14 @@ class Workspace(QWidget):
         other = self.companion
         if other and other.pages.currentWidget() is other.calendar_page:
             other.agenda.refresh_selection()
+        elif other and other.pages.currentWidget() is other.editor:
+            other.refresh_links()
+
+    def refresh_links(self):
+        try:
+            self.body_input.links.sync(self.store.event_links(self.note_id))
+        except sqlite3.Error as error:
+            self.status.setText(f"일정 위치 조회 실패 · {error}")
 
     def publish_library(self):
         other = self.companion
@@ -731,7 +739,7 @@ class Workspace(QWidget):
         target = self.companion or self
         if target.editing_note(note["id"]):
             # 같은 메모를 다시 읽으면 아직 자동 저장되지 않은 입력과 실행 취소 이력이 사라진다.
-            target.body_input.setFocus()
+            target.reveal_source(event_id)
             return
         if not target.flush_editor():
             return
@@ -741,6 +749,12 @@ class Workspace(QWidget):
         if not target.open_editor(note):
             target.folder_id = previous_folder
             target.set_search(query)
+            return
+        target.reveal_source(event_id)
+
+    def reveal_source(self, event_id):
+        if not self.body_input.links.reveal(event_id):
+            self.status.setText("원본 메모를 열었지만 등록한 문장의 위치를 확인할 수 없습니다.")
 
     def open_card(self, item: QListWidgetItem):
         if self.pages.currentWidget() is not self.library:
@@ -764,6 +778,7 @@ class Workspace(QWidget):
         if not self.flush_editor():
             return False
         try:
+            links = self.store.event_links(note["id"]) if note else []
             ink = self.body_input.ink.decode(note["ink"]) if note else None
             ranges = self.store.fold_ranges(note["id"], note["revision"]) if note else []
             if note:
@@ -777,6 +792,7 @@ class Workspace(QWidget):
         self.tools.reset()
         self.body_input.set_note(note["body"] if note else "", ranges,
                                  note["rich_body"] if note else None, ink)
+        self.body_input.links.sync(links, reset=True)
         self.autosave.stop()
         self.dirty = False
         self.delete_button.setEnabled(note is not None)
@@ -811,7 +827,8 @@ class Workspace(QWidget):
             self.note_id, self.revision = self.store.save(
                 self.note_id, self.revision, title, body,
                 folds=self.body_input.fold_ranges(), folder_id=self.folder_id,
-                rich_body=self.body_input.toHtml(), ink=self.body_input.ink.dump())
+                rich_body=self.body_input.toHtml(), ink=self.body_input.ink.dump(),
+                links=self.body_input.links.dump())
         except sqlite3.Error as error:
             self.status.setText(f"저장 실패 · {error}")
             return False
@@ -835,14 +852,19 @@ class Workspace(QWidget):
     def schedule_selection(self, text):
         if not self.flush_editor():
             return
+        cursor = self.body_input.textCursor()
+        start = cursor.selectionStart() if cursor.selection().toPlainText() == text else None
         dialog = EventDialog(self.store, self.agenda.calendar.selectedDate(), None, self,
-                             source_note_id=self.note_id, selection=text)
+                             source_note_id=self.note_id, selection=text, source_start=start)
         if dialog.exec() == EventDialog.Accepted:
             self.agenda.refresh()
             other = self.companion
             if other and other.pages.currentWidget() is other.calendar_page:
                 other.agenda.reveal_event(QDate.fromString(dialog.day.text().strip(), Qt.ISODate), dialog.event_id)
             self.status.setText(f"{dialog.day.text().strip()} 일정에 추가했습니다.")
+            self.refresh_links()
+            cursor.clearSelection()
+            self.body_input.setTextCursor(cursor)
         dialog.deleteLater()
         self.body_input.setFocus()
 
