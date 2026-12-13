@@ -30,17 +30,19 @@ class EventCalendar(QCalendarWidget):
         painter.save()
         painter.setRenderHint(QPainter.Antialiasing)
         painter.setClipRect(rect)
-        # Overlap rounded strokes, keeping all three colors visible in a short cell.
+        # 모든 선은 같은 높이에 둔다. 뒤에 만든 일정의 둥근 시작점이 앞선 끝을 덮는다.
         count = len(colors)
-        step = min(17 if count == 1 else 13, (rect.width() - 10) // count)
-        left = rect.center().x() - (step * count) // 2
+        length = min(18, max(1, rect.width() - 8))
+        step = min(13, max(1, (rect.width() - 8 - length) // max(1, count - 1)))
+        span = length + step * (count - 1)
+        left = rect.center().x() - span // 2
         y = min(rect.bottom() - 2, rect.center().y() + 11)
         for i, color in enumerate(colors):
             x = left + step * i
             outline = "#88938f" if QColor(color).lightness() > 228 else "white"
             for ink, width in ((QColor(outline), 6), (QColor(color), 4)):
                 painter.setPen(QPen(ink, width, Qt.SolidLine, Qt.RoundCap))
-                painter.drawLine(x, y, x + step, y)
+                painter.drawLine(x, y, x + length, y)
         painter.restore()
 
 

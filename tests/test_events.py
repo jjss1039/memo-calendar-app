@@ -4,8 +4,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from PySide6.QtCore import QCoreApplication, QDate, QEvent, QPoint, QTimer, Qt
-from PySide6.QtGui import QColor, QContextMenuEvent
+from PySide6.QtCore import QCoreApplication, QDate, QEvent, QPoint, QRect, QTimer, Qt
+from PySide6.QtGui import QColor, QContextMenuEvent, QImage, QPainter
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialogButtonBox, QMessageBox, QTableView
 
@@ -339,6 +339,23 @@ class CalendarTests(unittest.TestCase):
         self.assertIsNone(restored["source_note_id"])
         self.assertEqual(restored["title"], "발표 준비")
         self.assertTrue(bool(self.calendar.marks(QDate(2028, 2, 29))))
+
+    def test_three_underlines_share_one_row_in_creation_order(self):
+        colors = ["#d12649", "#1677bb", "#47a235"]
+        self.calendar.colors = {"2026-12-16": colors}
+        for width in (48, 110):
+            image = QImage(width, 32, QImage.Format_RGB32)
+            image.fill(Qt.white)
+            painter = QPainter(image)
+            self.calendar.paintCell(painter, QRect(0, 0, width, 32), self.day)
+            painter.end()
+            rows = [[image.pixelColor(x, y).name() for x in range(width)] for y in range(32)]
+            shared = [line for line in rows if all(color in line for color in colors)]
+            self.assertTrue(shared)
+            for line in shared:
+                positions = [line.index(color) for color in colors]
+                self.assertEqual(positions, sorted(positions))
+                self.assertLess(positions[1] - positions[0], 18)
 
     def test_underline_stays_until_last_event_removed(self):
         store = self.window.store
