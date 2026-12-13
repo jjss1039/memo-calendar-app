@@ -18,6 +18,40 @@ window.show()
 app.processEvents()
 """
 
+    def test_rich_body_and_fold_after_relaunch(self):
+        write = """
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor
+window.create_note()
+body = window.body_input
+window.title_input.setText("3.0")
+body.set_note("발표 전 확인\\n점검 내용\\n제출", [(0, 1, True)])
+body.setTextCursor(body.document().find("확인"))
+tools = window.tools.formats
+tools.set_size("22")
+tools.bold.click()
+tools.strike.click()
+tools.underline.click()
+tools.change("setForeground", QColor("#146bc2"))
+tools.paragraph(alignment=Qt.AlignHCenter, spacing=175)
+assert window.close()
+"""
+        read = """
+from PySide6.QtCore import Qt
+window.open_recent(0)
+body = window.body_input
+assert body.toPlainText() == "발표 전 확인\\n점검 내용\\n제출"
+assert body.fold_ranges() == [(0, 1, True)]
+body.setTextCursor(body.document().find("확인"))
+assert body.fontPointSize() == 22
+assert body.currentFont().bold() and body.currentFont().underline() and body.currentFont().strikeOut()
+assert body.textColor().name() == "#146bc2"
+assert body.alignment() == Qt.AlignHCenter
+assert body.textCursor().blockFormat().lineHeight() == 175
+assert window.close()
+"""
+        self.relaunch(write, read)
+
     def test_close_before_timer_then_relaunch(self):
         write = """
 window.open_editor(None)

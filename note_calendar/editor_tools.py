@@ -2,7 +2,10 @@
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QKeySequence, QShortcut, QTextCursor, QTextDocument
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QLineEdit, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QBoxLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton, QVBoxLayout, QWidget
+
+
+from .format_bar import FormatBar, tool_icon
 
 
 class EditorTools(QWidget):
@@ -13,23 +16,29 @@ class EditorTools(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(4)
+        self.top = QBoxLayout(QBoxLayout.LeftToRight)
+        layout.addLayout(self.top)
+        self.formats = FormatBar(body)
+        self.top.addWidget(self.formats, 0, Qt.AlignLeft)
         top = QHBoxLayout()
-        layout.addLayout(top)
-        self.query = QLineEdit(placeholderText="본문 검색   Ctrl+F")
+        top.setSpacing(5)
+        self.top.addLayout(top, 1)
+        self.query = QLineEdit(placeholderText="본문 검색")
         self.query.setAccessibleName("본문 검색")
-        self.query.setClearButtonEnabled(True)
+        self.query.setMinimumWidth(135)
+        self.query.setMaximumWidth(205)
         self.query.returnPressed.connect(self.find)
         self.query.textChanged.connect(lambda: self.feedback(""))
+        top.addStretch()
         top.addWidget(self.query, 1)
+        for arrow, tip, backwards in (("down", "다음 결과", False), ("up", "이전 결과", True)):
+            action = self.query.addAction(tool_icon(arrow), QLineEdit.TrailingPosition)
+            action.setText(tip)
+            action.setToolTip(tip)
+            action.triggered.connect(lambda _, back=backwards: self.find(back))
         self.result = QLabel()
         self.result.hide()
-        top.addWidget(self.result)
-        for arrow, tip, backwards in (("↑", "이전 결과", True), ("↓", "다음 결과", False)):
-            button = QPushButton(arrow)
-            button.setToolTip(tip)
-            button.setAccessibleName(tip)
-            button.clicked.connect(lambda _, back=backwards: self.find(back))
-            top.addWidget(button)
+        layout.addWidget(self.result)
         self.toggle = QPushButton("바꾸기", checkable=True)
         top.addWidget(self.toggle)
         numbers = QPushButton("줄 번호", checkable=True, checked=True)
@@ -56,6 +65,11 @@ class EditorTools(QWidget):
             shortcut.setContext(Qt.WidgetWithChildrenShortcut)
             shortcut.activated.connect(slot)
 
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        direction = QBoxLayout.TopToBottom if self.width() < 710 else QBoxLayout.LeftToRight
+        self.top.setDirection(direction)
+
     def reset(self):
         self.toggle.setChecked(False)
         self.query.clear()
@@ -80,7 +94,7 @@ class EditorTools(QWidget):
     def feedback(self, message):
         self.result.setText(message)
         self.result.setVisible(bool(message))
-        self.query.setToolTip(message or "Enter로 다음 결과 찾기 · 대소문자 구분")
+        self.query.setToolTip(message or "Ctrl+F · Enter로 다음 결과 찾기 · 대소문자 구분")
 
     def find(self, backwards=False):
         text = self.query.text()

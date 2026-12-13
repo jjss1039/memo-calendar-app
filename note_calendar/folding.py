@@ -2,9 +2,11 @@
 
 from dataclasses import dataclass
 
-from PySide6.QtCore import QPoint, Qt, Signal
-from PySide6.QtGui import QColor, QContextMenuEvent, QPainter, QTextCharFormat, QTextCursor
-from PySide6.QtWidgets import QTextEdit, QToolButton, QWidget
+from PySide6.QtCore import QMimeData, QPoint, Qt, Signal
+from PySide6.QtGui import QColor, QContextMenuEvent, QPainter, QTextCharFormat, QTextCursor, QTextDocumentFragment
+from PySide6.QtWidgets import QTextEdit, QToolButton, QWidget, QWidgetAction
+
+from .format_bar import FormatBar
 
 
 @dataclass
@@ -56,11 +58,29 @@ class MemoBody(QTextEdit):
         width = self.fontMetrics().horizontalAdvance("9") * max(2, len(str(self.document().blockCount())))
         self.numbers.setFixedWidth(width)
         self.setViewportMargins(self.margin + (0 if self.numbers.isHidden() else width + 3), 0, 0, 0)
+        # QTextEdit의 기본 레이아웃은 추가한 줄 번호 여백을 즉시 반영하지 않는다.
+        if self.document().textWidth() != self.viewport().width():
+            self.document().setTextWidth(self.viewport().width())
         self.place_buttons()
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
         self.update_margin()
+
+    def createMimeDataFromSelection(self):
+        fragment = self.textCursor().selection()
+        data = QMimeData()
+        data.setText(fragment.toPlainText())
+        data.setHtml(fragment.toHtml())
+        data.setData("application/x-notecalendar-rich", b"1")
+        return data
+
+    def insertFromMimeData(self, source):
+        # 앱에서 복사한 서식은 유지하고 외부 문서의 이미지·표 등은 들여오지 않는다.
+        if source.hasFormat("application/x-notecalendar-rich") and source.hasHtml():
+            self.textCursor().insertFragment(QTextDocumentFragment.fromHtml(source.html()))
+        else:
+            super().insertFromMimeData(source)
 
     def selected_lines(self):
         cursor = self.textCursor()
@@ -211,9 +231,19 @@ class MemoBody(QTextEdit):
     def contextMenuEvent(self, event):
         cursor = self.textCursor()
         text = cursor.selectedText().replace("\u2029", "\n")
-        inside = cursor.selectionStart() <= self.cursorForPosition(event.pos()).position() < cursor.selectionEnd()
+        point = event.pos() + QPoint(self.horizontalScrollBar().value(), self.verticalScrollBar().value())
+        hit = self.document().documentLayout().hitTest(point, Qt.ExactHit)
+        if hit < 0:
+            hit = self.cursorForPosition(event.pos()).position()
+        inside = cursor.selectionStart() <= hit < cursor.selectionEnd()
         selected = cursor.hasSelection() and (inside or event.reason() == QContextMenuEvent.Keyboard)
         menu = self.createStandardContextMenu()
+        if selected:
+            first = menu.actions()[0]
+            tools = QWidgetAction(menu)
+            tools.setDefaultWidget(FormatBar(self, compact=True))
+            menu.insertAction(first, tools)
+            menu.insertSeparator(first)
         menu.addSeparator()
         fold = menu.addAction("접기")
         fold.setEnabled(selected and self.can_fold(*self.selected_lines()))

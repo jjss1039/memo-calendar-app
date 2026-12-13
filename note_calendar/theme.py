@@ -220,6 +220,47 @@ QLineEdit[role="EditorTitle"], QTextEdit[role="EditorBody"] {
     border-radius: 8px;
     padding: 10px 14px;
 }
+QWidget#FormatBar {
+    background: $surface;
+    border: 1px solid $line;
+    border-radius: 7px;
+}
+QWidget#FormatBar QToolButton {
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 5px;
+}
+QWidget#FormatBar QToolButton::menu-indicator { image: none; }
+QWidget#FormatBar QToolButton:hover { background: $hover; border-color: $line; }
+QWidget#FormatBar QToolButton:checked, QWidget#FormatBar QToolButton:pressed {
+    background: $tint;
+    border-color: $focus;
+}
+QWidget#FormatBar QComboBox {
+    background: $surface;
+    border: 1px solid $line;
+    border-radius: 5px;
+    min-height: 25px;
+    padding: 0px 3px;
+}
+QWidget#FormatBar QComboBox::drop-down {
+    border: none;
+    width: 18px;
+}
+QWidget#FormatBar QComboBox:focus { border-color: $focus; }
+QWidget#FormatBar QComboBox QLineEdit {
+    padding: 0;
+    border: none;
+    background: $surface;
+    min-height: 20px;
+    font-size: 13px;
+}
+QWidget#FormatBar QComboBox QAbstractItemView {
+    background: $surface;
+    selection-background-color: $tint;
+    selection-color: $text;
+    min-width: 75px;
+}
 QWidget#EditorTools QLineEdit {
     min-height: 24px;
     padding: 1px 9px;
