@@ -57,6 +57,7 @@ class Breadcrumbs(QScrollArea):
 
 class TrashView(QWidget):
     message = Signal(str)
+    contents_changed = Signal()
 
     def __init__(self, trash):
         super().__init__()
@@ -131,6 +132,7 @@ class TrashView(QWidget):
             return
         try:
             self.trash.restore(keys)
+            self.contents_changed.emit()
             self.refresh()
             self.message.emit(f"{len(keys)}개 항목을 복원했습니다.")
         except sqlite3.Error as error:
@@ -142,6 +144,7 @@ class TrashView(QWidget):
             return
         try:
             self.trash.empty()
+            self.contents_changed.emit()
             self.refresh()
         except sqlite3.Error as error:
             self.message.emit(f"휴지통 비우기 실패 · {error}")

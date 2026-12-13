@@ -163,6 +163,7 @@ class AgendaRowDelegate(QStyledItemDelegate):
 
 class DayAgenda(QWidget):
     source_requested = Signal(object)
+    events_changed = Signal()
 
     def __init__(self, store, calendar):
         super().__init__()
@@ -295,9 +296,22 @@ class DayAgenda(QWidget):
         elif chosen is toggle:
             try:
                 self.store.set_event_completed(original, not original["completed"])
+                self.events_changed.emit()
             except sqlite3.Error as error:
                 QMessageBox.warning(self, "완료 상태 변경 실패", str(error))
             self.refresh(original["id"])
+
+    def refresh_selection(self):
+        current = self.list.currentItem()
+        self.refresh(current.data(Qt.UserRole)["id"] if current else None)
+
+    def reveal_event(self, date, event_id):
+        detail = self.day_detail
+        self.calendar.setSelectedDate(date)
+        self.day_detail = detail
+        self.refresh(event_id)
+        if self.list.currentItem():
+            self.list.scrollToItem(self.list.currentItem())
 
     def update_buttons(self):
         selected = self.list.currentItem() is not None
@@ -314,10 +328,8 @@ class DayAgenda(QWidget):
                else self.calendar.selectedDate())
         dialog = EventDialog(self.store, day, original, self)
         if dialog.exec() == QDialog.Accepted:
-            detail = self.day_detail
-            self.calendar.setSelectedDate(QDate.fromString(dialog.day.text().strip(), Qt.DateFormat.ISODate))
-            self.day_detail = detail
-            self.refresh(dialog.event_id)
+            self.reveal_event(QDate.fromString(dialog.day.text().strip(), Qt.ISODate), dialog.event_id)
+            self.events_changed.emit()
         else:
             self.refresh(original["id"] if original else None)
         dialog.deleteLater()
@@ -334,6 +346,7 @@ class DayAgenda(QWidget):
             return
         try:
             self.store.delete_event(event)
+            self.events_changed.emit()
         except sqlite3.Error as error:
             QMessageBox.warning(self, "일정 삭제 실패", str(error))
         self.refresh()

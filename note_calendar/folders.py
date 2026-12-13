@@ -30,6 +30,30 @@ class NoteList(QListWidget):
                 for item in sorted(self.selectedItems(), key=self.row)
                 if item.data(self.kind_role) != "parent"]
 
+    def refresh_preserving_selection(self, refresh):
+        # 다른 창의 자동 저장으로 정렬 순서가 바뀌어도 선택한 카드는 유지한다.
+        def key(item):
+            return (item.data(self.kind_role), item.data(Qt.UserRole)["id"]) if item else None
+
+        selected = {key(item) for item in self.selectedItems()}
+        current = key(self.currentItem())
+        anchor = key(self.item(self.anchor_row))
+        offset = self.verticalScrollBar().value()
+        if not refresh():
+            return
+        self.setCurrentRow(-1)
+        self.clearSelection()
+        for i in range(self.count()):
+            item = self.item(i)
+            identity = key(item)
+            if identity == current:
+                self.setCurrentItem(item, QItemSelectionModel.NoUpdate)
+            if identity == anchor:
+                self.anchor_row = i
+            if identity in selected:
+                item.setSelected(True)
+        self.verticalScrollBar().setValue(offset)
+
     def mouseDoubleClickEvent(self, event):
         item = self.itemAt(event.position().toPoint())
         if event.button() == Qt.LeftButton and item is not None:

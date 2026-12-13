@@ -3,7 +3,7 @@
 import sqlite3
 from pathlib import Path
 
-from PySide6.QtCore import QCollator, QDateTime, QEvent, QLocale, QSignalBlocker, QSize, Qt, QTimer
+from PySide6.QtCore import QCollator, QDate, QDateTime, QEvent, QLocale, QSignalBlocker, QSize, Qt, QTimer
 from PySide6.QtGui import QGuiApplication, QTextCursor
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QBoxLayout, QButtonGroup, QCalendarWidget, QInputDialog, QFrame, QHBoxLayout,
@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
     QPushButton, QSizePolicy, QStackedWidget, QStyle, QVBoxLayout, QWidget,
 )
 
+from .companion import bring_forward, companion_icon, place_beside
 from .editor_tools import EditorTools
 from .folding import MemoBody
 from .folders import NoteList
@@ -94,12 +95,17 @@ def library_card(title_text, modified="", body=None, icon=None, *, pinned=False)
 
 
 class MainWindow(QMainWindow):
+    # 부모를 닫아도 별도 최상위 창은 실행을 계속한다.
+    extra_windows = set()
+
     def __init__(self, db_path: Path | None = None):
         super().__init__()
         self.setObjectName("MainWindow")
         self.setWindowTitle("노트캘린더 3.0")
         self.resize(880, 660)
         self.setMinimumSize(450, 420)
+        self.db_path = db_path
+        self.companion = None
         self.store = Store(db_path)
         self.folder_id = None
         self.history = []
@@ -135,6 +141,8 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.pages)
         self.status = label("", "StatusLabel")
         self.trash_page.message.connect(self.status.setText)
+        self.trash_page.contents_changed.connect(self.publish_trash_change)
+        self.agenda.events_changed.connect(self.publish_events)
         self.status.setContentsMargins(26, 6, 16, 12)
         self.status.setWordWrap(True)
         self.status.installEventFilter(self.agenda)
@@ -149,6 +157,7 @@ class MainWindow(QMainWindow):
         footer.addWidget(self.status, 1)
         layout.addLayout(footer)
         self.pages.currentChanged.connect(self.update_footer)
+        self.update_footer()
         self.body_input.cursorPositionChanged.connect(self.update_position)
         self.body_input.textChanged.connect(self.update_count)
         self.body_length = 0
@@ -163,6 +172,8 @@ class MainWindow(QMainWindow):
         QApplication.instance().installEventFilter(self)
 
     def update_footer(self):
+        target = "메모" if self.pages.currentWidget() is self.calendar_page else "캘린더"
+        self.companion_button.setToolTip(f"{target} 창 열기")
         editing = self.pages.currentWidget() is self.editor
         self.position_label.setVisible(editing)
         self.status.setAlignment((Qt.AlignRight if editing else Qt.AlignLeft) | Qt.AlignVCenter)
@@ -270,9 +281,79 @@ class MainWindow(QMainWindow):
             row.addWidget(nav)
         row.addStretch()
         row.addWidget(label("노트캘린더", "Brand"))
+        self.companion_button = button("", "openCompanion", "CompanionButton")
+        self.companion_button.setAccessibleName("추가 창 열기")
+        self.companion_button.setIcon(companion_icon())
+        self.companion_button.setIconSize(QSize(29, 29))
+        self.companion_button.setFixedSize(34, 34)
+        self.companion_button.clicked.connect(self.open_companion)
+        row.addWidget(self.companion_button)
         self.notes_button.clicked.connect(self.show_library)
         self.calendar_button.clicked.connect(self.show_calendar)
         return bar
+
+    def open_companion(self):
+        if not self.flush_editor():
+            return
+        notes = self.pages.currentWidget() is self.calendar_page
+        other = self.companion
+        if other is None:
+            try:
+                other = MainWindow(self.db_path)
+            except (OSError, sqlite3.Error) as error:
+                self.status.setText(f"추가 창 열기 실패 · {error}")
+                return
+            other.setScreen(self.screen())
+            other.setAttribute(Qt.WA_DeleteOnClose)
+            self.extra_windows.add(other)
+            self.companion, other.companion = other, self
+            if not notes:
+                other.show_calendar()
+            other.show()
+            place_beside(self, other)
+        elif notes:
+            if other.pages.currentWidget() not in (other.library, other.editor):
+                other.show_library()
+        elif other.pages.currentWidget() is not other.calendar_page:
+            other.show_calendar()
+        bring_forward(other)
+
+    def publish_events(self):
+        other = self.companion
+        if other and other.pages.currentWidget() is other.calendar_page:
+            other.agenda.refresh_selection()
+
+    def publish_library(self):
+        other = self.companion
+        if not other or other.pages.currentWidget() is not other.library:
+            return
+        try:
+            other.sort_order = other.store.sort_order()
+            other.descending = other.store.sort_descending(other.sort_order)
+        except sqlite3.Error as error:
+            other.status.setText(f"정렬 설정 조회 실패 · {error}")
+            return
+        other.note_list.refresh_preserving_selection(other.show_library)
+
+    def publish_trash_change(self):
+        other = self.companion
+        if not other:
+            return
+        self.publish_library()
+        self.publish_events()
+        try:
+            if other.pages.currentWidget() is other.trash_page:
+                other.trash_page.refresh()
+            elif (other.pages.currentWidget() is other.editor and other.note_id is not None
+                  and not other.dirty and other.store.note(other.note_id) is None):
+                other.note_id = None
+                other.show_library()
+                other.status.setText("다른 창에서 이 메모를 휴지통으로 옮겼습니다.")
+        except sqlite3.Error as error:
+            other.status.setText(f"변경 사항 조회 실패 · {error}")
+
+    def editing_note(self, note_id):
+        return self.pages.currentWidget() is self.editor and self.note_id == note_id
 
     @staticmethod
     def page_layout() -> tuple[QWidget, QVBoxLayout]:
@@ -408,6 +489,7 @@ class MainWindow(QMainWindow):
     def close_recent(self, index):
         try:
             self.store.forget(self.recent.tabData(index))
+            self.publish_library()
             self.load_organizer()
         except sqlite3.Error as error:
             self.status.setText(str(error))
@@ -425,6 +507,7 @@ class MainWindow(QMainWindow):
             self.update_sort_menu()
             return
         self.show_library()
+        self.publish_library()
 
     def update_sort_menu(self):
         direction = "desc" if self.descending else "asc"
@@ -465,6 +548,7 @@ class MainWindow(QMainWindow):
         except (ValueError, sqlite3.Error) as error:
             QMessageBox.warning(self, "폴더 저장 실패", "같은 위치에 사용 중인 이름입니다." if isinstance(error, sqlite3.IntegrityError) else str(error))
             return
+        self.publish_library()
         if folder is None and self.search.text():
             self.search.clear()
         else:
@@ -473,6 +557,10 @@ class MainWindow(QMainWindow):
     def rename_note(self, row):
         title, ok = QInputDialog.getText(self, "메모 이름 변경", "메모 제목", text=row["title"])
         if ok:
+            if self.companion and self.companion.editing_note(row["id"]):
+                self.companion.title_input.setText(title)
+                self.companion.flush_editor()
+                return
             try:
                 folds = self.store.fold_ranges(row["id"], row["revision"])
                 self.store.save(row["id"], row["revision"], title, row["body"],
@@ -481,6 +569,7 @@ class MainWindow(QMainWindow):
                 self.status.setText(f"이름 변경 실패 · {error}")
                 return
             self.show_library()
+            self.publish_library()
 
     def card_menu(self, point):
         item = self.note_list.itemAt(point)
@@ -515,6 +604,7 @@ class MainWindow(QMainWindow):
                 self.status.setText(f"고정 설정 실패 · {error}")
                 return
             self.show_library()
+            self.publish_library()
         elif chosen is rename:
             if kind == "folder":
                 self.folder_dialog(row)
@@ -559,6 +649,7 @@ class MainWindow(QMainWindow):
             return
         self.set_search("")
         self.show_library()
+        self.publish_library()
         self.status.setText("붙여넣었습니다.")
 
     def trash_selected(self, *, confirm=True):
@@ -569,12 +660,17 @@ class MainWindow(QMainWindow):
                 self, "휴지통으로 이동", f"선택한 항목 {len(cards)}개를 휴지통으로 옮길까요?",
                 QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
             return
+        # 다른 창의 편집을 먼저 저장한다. 버전이 바뀌면 기존 삭제 검증에서 중단된다.
+        if self.companion and not self.companion.flush_editor():
+            self.status.setText("다른 창의 메모를 저장하지 못해 삭제를 중단했습니다.")
+            return
         try:
             self.store.trash.move(cards)
         except sqlite3.Error as error:
             self.status.setText(f"휴지통 이동 실패 · {error}")
             return
         self.show_library()
+        self.publish_trash_change()
         self.status.setText("휴지통으로 옮겼습니다.")
 
     def move_card(self, cards, folder_id):
@@ -587,6 +683,7 @@ class MainWindow(QMainWindow):
             self.status.setText(f"이동 실패 · {error}")
             return
         self.show_library()
+        self.publish_library()
 
     def build_editor(self) -> QWidget:
         page, layout = self.page_layout()
@@ -647,12 +744,21 @@ class MainWindow(QMainWindow):
         except sqlite3.Error as error:
             self.status.setText(f"원본 메모 조회 실패 · {error}")
             return
-        previous_folder, query = self.folder_id, self.search.text()
-        self.folder_id = folder
-        self.set_search("")
-        if not self.open_editor(note):
-            self.folder_id = previous_folder
-            self.set_search(query)
+        target = self.companion or self
+        if target is not self:
+            bring_forward(target)
+        if target.editing_note(note["id"]):
+            # 같은 메모를 다시 읽으면 아직 자동 저장되지 않은 입력과 실행 취소 이력이 사라진다.
+            target.body_input.setFocus()
+            return
+        if not target.flush_editor():
+            return
+        previous_folder, query = target.folder_id, target.search.text()
+        target.folder_id = folder
+        target.set_search("")
+        if not target.open_editor(note):
+            target.folder_id = previous_folder
+            target.set_search(query)
 
     def open_card(self, item: QListWidgetItem):
         if self.pages.currentWidget() is not self.library:
@@ -670,6 +776,10 @@ class MainWindow(QMainWindow):
         self.note_list.setFocus()
 
     def open_editor(self, note):
+        if note and self.companion and self.companion.editing_note(note["id"]):
+            bring_forward(self.companion)
+            self.companion.body_input.setFocus()
+            return False
         if not self.flush_editor():
             return False
         try:
@@ -694,6 +804,8 @@ class MainWindow(QMainWindow):
         self.title_input.setFocus()
         self.status.setText("입력하면 자동 저장됩니다.")
         self.record_page("editor", self.note_id)
+        if note:
+            self.publish_library()
         return True
 
     def changed(self):
@@ -727,6 +839,7 @@ class MainWindow(QMainWindow):
         if self.history and self.history[self.history_index][0] == "editor":
             self.history[self.history_index] = ("editor", self.folder_id, self.note_id, self.search.text())
         self.status.setText("저장됨")
+        self.publish_library()
         return True
 
     def flush_editor(self):
@@ -745,6 +858,9 @@ class MainWindow(QMainWindow):
                              source_note_id=self.note_id, selection=text)
         if dialog.exec() == EventDialog.Accepted:
             self.agenda.refresh()
+            other = self.companion
+            if other and other.pages.currentWidget() is other.calendar_page:
+                other.agenda.reveal_event(QDate.fromString(dialog.day.text().strip(), Qt.ISODate), dialog.event_id)
             self.status.setText(f"{dialog.day.text().strip()} 일정에 추가했습니다.")
         dialog.deleteLater()
         self.body_input.setFocus()
@@ -765,6 +881,7 @@ class MainWindow(QMainWindow):
         self.note_id = None
         self.pages.setCurrentWidget(self.library)
         self.show_library()
+        self.publish_trash_change()
 
     def show_library(self):
         if not self.flush_editor():
@@ -868,6 +985,10 @@ class MainWindow(QMainWindow):
             if choice != QMessageBox.Yes:
                 event.ignore()
                 return
+        if self.companion:
+            self.companion.companion = None
+            self.companion = None
+        self.extra_windows.discard(self)
         QApplication.instance().removeEventFilter(self)
         self.store.db.close()
         event.accept()

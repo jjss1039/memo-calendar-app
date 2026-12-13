@@ -98,6 +98,16 @@ QPushButton[role="NavButton"]:checked {
     color: $accent_dark;
     font-weight: bold;
 }
+QPushButton#openCompanion {
+    padding: 0;
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 17px;
+}
+QPushButton#openCompanion:hover, QPushButton#openCompanion:focus {
+    background: $tint;
+    border-color: $focus;
+}
 QPushButton[role="PrimaryButton"] {
     background: $accent;
     border-color: $accent;
