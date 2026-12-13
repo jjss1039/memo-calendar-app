@@ -2,7 +2,7 @@
 
 import sqlite3
 
-from PySide6.QtCore import QDate, QEvent, Qt
+from PySide6.QtCore import QDate, QEvent, Qt, Signal
 from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
     QColorDialog, QStyle, QTableView,
@@ -162,6 +162,8 @@ class AgendaRowDelegate(QStyledItemDelegate):
 
 
 class DayAgenda(QWidget):
+    source_requested = Signal(object)
+
     def __init__(self, store, calendar):
         super().__init__()
         self.store = store
@@ -274,9 +276,23 @@ class DayAgenda(QWidget):
         original = item.data(Qt.UserRole)
         menu = QMenu(self)
         toggle = menu.addAction("완료 해제" if original["completed"] else "완료 표시")
+        source = None
+        if original["source_note_id"] is not None:
+            source = menu.addAction("메모장으로 이동")
+        menu.addSeparator()
+        edit = menu.addAction("수정")
+        delete = menu.addAction("삭제")
         chosen = menu.exec(self.list.viewport().mapToGlobal(point))
         menu.deleteLater()
-        if chosen is toggle:
+        if chosen is None:
+            return
+        if chosen is source:
+            self.source_requested.emit(original["id"])
+        elif chosen is edit:
+            self.open_dialog(original)
+        elif chosen is delete:
+            self.confirm_delete(original)
+        elif chosen is toggle:
             try:
                 self.store.set_event_completed(original, not original["completed"])
             except sqlite3.Error as error:
@@ -310,7 +326,9 @@ class DayAgenda(QWidget):
         item = self.list.currentItem()
         if not item:
             return
-        event = item.data(Qt.ItemDataRole.UserRole)
+        self.confirm_delete(item.data(Qt.ItemDataRole.UserRole))
+
+    def confirm_delete(self, event):
         if QMessageBox.question(self, "일정 삭제", "선택한 일정을 삭제할까요?",
                                 QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
             return

@@ -629,11 +629,30 @@ class MainWindow(QMainWindow):
         calendar.setVerticalHeaderFormat(QCalendarWidget.VerticalHeaderFormat.NoVerticalHeader)
         layout.addWidget(calendar, 1)
         self.agenda = DayAgenda(self.store, calendar)
+        self.agenda.source_requested.connect(self.open_event_source)
         self.agenda.setMinimumHeight(78)
         self.calendar_title.installEventFilter(self.agenda)
         page.installEventFilter(self.agenda)
         layout.addWidget(self.agenda, 1)
         return page
+
+    def open_event_source(self, event_id):
+        try:
+            note = self.store.event_source(event_id)
+            if note is None:
+                self.agenda.refresh(event_id)
+                self.status.setText("원본 메모가 삭제되었거나 일정 연결이 해제되었습니다.")
+                return
+            folder = self.store.note_folder(note["id"])
+        except sqlite3.Error as error:
+            self.status.setText(f"원본 메모 조회 실패 · {error}")
+            return
+        previous_folder, query = self.folder_id, self.search.text()
+        self.folder_id = folder
+        self.set_search("")
+        if not self.open_editor(note):
+            self.folder_id = previous_folder
+            self.set_search(query)
 
     def open_card(self, item: QListWidgetItem):
         if self.pages.currentWidget() is not self.library:

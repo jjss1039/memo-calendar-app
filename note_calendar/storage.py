@@ -147,6 +147,10 @@ class Store:
         with self.db:
             self.db.execute("INSERT OR REPLACE INTO library_settings VALUES (1, ?)", (order,))
 
+    def event_source(self, event_id):
+        return self.db.execute("""SELECT notes.* FROM events
+            JOIN notes ON notes.id=events.source_note_id WHERE events.id=?""", (event_id,)).fetchone()
+
     def events_on(self, day):
         return self.db.execute("""SELECT * FROM events WHERE event_date=?
             ORDER BY id""", (day,)).fetchall()

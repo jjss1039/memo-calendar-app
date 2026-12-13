@@ -49,6 +49,76 @@ class CalendarTests(unittest.TestCase):
         QTimer.singleShot(0, interact)
         button.click()
 
+    def menu_for(self, row, caption=None, after=None):
+        listing = self.agenda.list
+        self.app.processEvents()
+        labels = []
+
+        def choose():
+            menu = self.app.activePopupWidget()
+            labels.extend(a.text() for a in menu.actions())
+            for action in menu.actions():
+                if action.text() == caption:
+                    menu.setActiveAction(action)
+                    if after:
+                        QTimer.singleShot(0, after)
+                    QTest.keyClick(menu, Qt.Key_Return)
+                    return
+            menu.close()
+
+        QTimer.singleShot(0, choose)
+        point = listing.visualItemRect(listing.item(row)).center()
+        QApplication.sendEvent(listing.viewport(), QContextMenuEvent(
+            QContextMenuEvent.Mouse, point, listing.viewport().mapToGlobal(point)))
+        if caption:
+            self.assertIn(caption, labels)
+        return labels
+
+    def test_source_menu_tracks_note_id_folder_and_trash(self):
+        w, store = self.window, self.window.store
+        key, revision = store.save(None, None, "원본", "첫 줄\n둘째 줄")
+        store.save_event("직접 추가", "", "2026-12-16")
+        store.save_event("첫 줄", "첫 줄", "2026-12-16", source_note_id=key)
+        folder = store.name_folder("이동한 위치")
+        store.move_note(key, folder)
+        store.save(key, revision, "바뀐 제목", "변경된 원문")
+        self.agenda.show_month()
+        self.assertNotIn("메모장으로 이동", self.menu_for(0))
+        self.menu_for(1, "메모장으로 이동")
+        self.assertIs(w.pages.currentWidget(), w.editor)
+        self.assertEqual((w.folder_id, w.note_id, w.title_input.text()), (folder, key, "바뀐 제목"))
+        self.assertEqual(w.body_input.toPlainText(), "변경된 원문")
+        w.show_calendar()
+        store.delete(key, w.revision)
+        self.menu_for(1, "메모장으로 이동")
+        self.assertIs(w.pages.currentWidget(), w.calendar_page)
+        self.assertNotIn("메모장으로 이동", self.menu_for(1))
+        store.trash.restore([store.trash.entries()[0]["id"]])
+        self.agenda.show_day()
+        self.menu_for(1, "메모장으로 이동")
+        self.assertEqual(w.note_id, key)
+
+    def test_context_edit_and_delete_act_on_clicked_event(self):
+        store = self.window.store
+        for title in ("첫 일정", "둘째 일정"):
+            store.save_event(title, "", "2026-12-16")
+        self.agenda.show_day()
+        self.agenda.list.setCurrentRow(0)
+
+        def edit():
+            dialog = self.app.activeModalWidget()
+            dialog.title.setText("수정된 일정")
+            dialog.save()
+
+        self.menu_for(1, "수정", edit)
+        self.assertEqual([r["title"] for r in store.events_on("2026-12-16")], ["첫 일정", "수정된 일정"])
+        with patch.object(QMessageBox, "question", return_value=QMessageBox.No):
+            self.menu_for(1, "삭제")
+        self.assertEqual(self.agenda.list.count(), 2)
+        with patch.object(QMessageBox, "question", return_value=QMessageBox.Yes):
+            self.menu_for(1, "삭제")
+        self.assertEqual([r["title"] for r in store.events_on("2026-12-16")], ["첫 일정"])
+
     def test_colors_completion_and_deselection(self):
         store = self.window.store
 
