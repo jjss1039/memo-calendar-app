@@ -1,4 +1,4 @@
-"""독립 창의 배치·생명주기와 양방향 메모 연결을 검사한다."""
+"""종속 패널의 배치·생명주기와 양방향 메모 연결을 검사한다."""
 
 import sqlite3
 import unittest
@@ -30,8 +30,6 @@ class CompanionTests(unittest.TestCase):
         self.addCleanup(self.close_windows)
 
     def close_windows(self):
-        for window in list(MainWindow.extra_windows):
-            window.close()
         if self.left.isVisible():
             self.left.close()
         self.left.deleteLater()
@@ -43,7 +41,11 @@ class CompanionTests(unittest.TestCase):
         right = self.left.companion
         self.assertIsNotNone(right)
         self.assertIs(right.companion, self.left)
-        self.assertTrue(right.isWindow() and right.isVisible())
+        self.assertFalse(right.isWindow())
+        self.assertTrue(right.isVisible())
+        self.assertIs(right.window(), self.left)
+        self.assertIs(right.store, self.left.store)
+        self.assertIsNone(right.companion_button)
         return right
 
     def click_menu(self, listing, caption):
@@ -67,7 +69,7 @@ class CompanionTests(unittest.TestCase):
             QContextMenuEvent.Mouse, point, viewport.mapToGlobal(point)))
         self.assertIn(caption, seen)
 
-    def test_notes_to_calendar_resize_reuse_close_and_reopen(self):
+    def test_notes_to_calendar_resize_toggle_and_reopen(self):
         w = self.left
         w.create_note()
         w.body_input.setPlainText("열기 직전")
@@ -75,22 +77,26 @@ class CompanionTests(unittest.TestCase):
         self.assertEqual(right.store.note(w.note_id)["body"], "열기 직전")
         self.assertIs(w.pages.currentWidget(), w.editor)
         self.assertIs(right.pages.currentWidget(), right.calendar_page)
-        self.assertGreater(right.x(), w.x())
-        if w.screen().availableGeometry().width() >= 960:
-            self.assertGreater(right.frameGeometry().left(), w.frameGeometry().right())
-        size = w.size()
-        right.resize(527, 571)
+        self.assertGreater(right.x(), w.root.width())
+        w.resize(1100, 660)
         self.app.processEvents()
-        self.assertEqual(w.size(), size)
-        self.assertEqual(right.width(), 527)
-        self.assertIs(self.pair(), right)
-        right.companion_button.click()
+        w.splitter.setSizes([560, 533])
+        self.app.processEvents()
+        self.assertEqual(right.width(), 533)
+        self.assertEqual(w.width(), 1100)
+        w.move(20, 20)
+        self.app.processEvents()
         self.assertIs(w.pages.currentWidget(), w.editor)
-        self.assertEqual(right.width(), 527)
-        self.assertEqual(len(MainWindow.extra_windows), 1)
-        right.close()
+        self.assertEqual(right.width(), 533)
+        self.assertEqual(right.mapToGlobal(right.rect().topLeft()), w.mapToGlobal(right.pos()))
+        w.hide()
+        self.assertFalse(right.isVisible())
+        w.show()
+        self.assertTrue(right.isVisible())
+        w.companion_button.click()
         self.assertIsNone(w.companion)
         self.assertTrue(w.isVisible())
+        self.assertEqual(w.width(), 880)
         self.assertIsNot(self.pair(), right)
 
     def test_calendar_to_notes_pending_ink_and_close_left_first(self):
@@ -99,18 +105,31 @@ class CompanionTests(unittest.TestCase):
         right = self.pair()
         self.assertIs(right.pages.currentWidget(), right.library)
         self.assertIs(w.pages.currentWidget(), w.calendar_page)
-        self.assertTrue(w.close())
-        self.assertIsNone(right.companion)
-        self.assertTrue(right.isVisible())
         right.create_note()
         right.title_input.setText("남은 창")
         right.tools.pen_mode.click()
         right.body_input.ink.begin(QPointF(15, 20))
         right.body_input.ink.extend(QPointF(65, 20))
-        self.assertTrue(right.close())
+        self.assertTrue(w.close())
+        self.assertIsNone(w.companion)
+        self.assertFalse(right.isVisible())
         store = Store(self.path)
         self.addCleanup(store.db.close)
         self.assertTrue(next(row for row in store.notes() if row["title"] == "남은 창")["ink"])
+
+    def test_failed_save_keeps_both_panes_open(self):
+        w = self.left
+        right = self.pair()
+        right.create_note()
+        right.body_input.setPlainText("대기 중")
+        with patch.object(right, "save_editor", return_value=False), patch.object(
+                QMessageBox, "question", return_value=QMessageBox.No):
+            self.assertFalse(w.close())
+            w.companion_button.click()
+            self.assertTrue(right.isVisible())
+        w.companion_button.click()
+        self.assertIsNone(w.companion)
+        self.assertEqual(w.store.notes()[0]["body"], "대기 중")
 
     def test_linked_event_refreshes_other_month_and_returns_to_live_note(self):
         w = self.left

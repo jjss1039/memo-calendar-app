@@ -27,8 +27,15 @@ QWidget {
     font-size: 14px;
     color: $text;
 }
-QMainWindow#MainWindow, QWidget#AppRoot, QWidget#Page {
+QWidget#MainWindow, QWidget#AppRoot, QWidget#Page {
     background: $canvas;
+}
+QSplitter::handle:horizontal {
+    background: $line;
+    margin: 0 2px;
+}
+QSplitter::handle:horizontal:hover {
+    background: $focus;
 }
 QWidget#TopBar {
     background: $surface;

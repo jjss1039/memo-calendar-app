@@ -7,11 +7,11 @@ from PySide6.QtCore import QCollator, QDate, QDateTime, QEvent, QLocale, QSignal
 from PySide6.QtGui import QGuiApplication, QTextCursor
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QBoxLayout, QButtonGroup, QCalendarWidget, QInputDialog, QFrame, QHBoxLayout,
-    QLabel, QLineEdit, QListWidgetItem, QMainWindow, QMessageBox, QMenu, QTabBar,
+    QLabel, QLineEdit, QListWidgetItem, QSplitter, QMessageBox, QMenu, QTabBar,
     QPushButton, QSizePolicy, QStackedWidget, QStyle, QVBoxLayout, QWidget,
 )
 
-from .companion import bring_forward, companion_icon, place_beside
+from .companion import companion_icon
 from .editor_tools import EditorTools
 from .folding import MemoBody
 from .folders import NoteList
@@ -94,19 +94,14 @@ def library_card(title_text, modified="", body=None, icon=None, *, pinned=False)
     return card
 
 
-class MainWindow(QMainWindow):
-    # 부모를 닫아도 별도 최상위 창은 실행을 계속한다.
-    extra_windows = set()
+class Workspace(QWidget):
+    """한쪽 패널의 탐색, 편집, 자동 저장 상태. 저장소는 본창과 공유한다."""
 
-    def __init__(self, db_path: Path | None = None):
-        super().__init__()
-        self.setObjectName("MainWindow")
-        self.setWindowTitle("노트캘린더 3.0")
-        self.resize(880, 660)
+    def __init__(self, store, parent=None):
+        super().__init__(parent)
+        self.companion = parent
+        self.store = store
         self.setMinimumSize(450, 420)
-        self.db_path = db_path
-        self.companion = None
-        self.store = Store(db_path)
         self.folder_id = None
         self.history = []
         self.history_index = -1
@@ -125,7 +120,10 @@ class MainWindow(QMainWindow):
         self.autosave = QTimer(self, singleShot=True, interval=450)
         self.autosave.timeout.connect(self.save_editor)
 
-        root = QWidget()
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        root = self.root = QWidget()
+        root.setMinimumSize(450, 420)
         root.setObjectName("AppRoot")
         layout = QVBoxLayout(root)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -161,8 +159,15 @@ class MainWindow(QMainWindow):
         self.body_input.cursorPositionChanged.connect(self.update_position)
         self.body_input.textChanged.connect(self.update_count)
         self.body_length = 0
-        self.setCentralWidget(root)
-        self.setStyleSheet(STYLESHEET)
+        if parent is None:
+            self.splitter = QSplitter(Qt.Horizontal)
+            self.splitter.setHandleWidth(7)
+            self.splitter.setChildrenCollapsible(False)
+            self.splitter.addWidget(root)
+            outer.addWidget(self.splitter)
+            self.setStyleSheet(STYLESHEET)
+        else:
+            outer.addWidget(root)
         self.title_input.textChanged.connect(self.changed)
         self.body_input.textChanged.connect(self.changed)
         self.body_input.folds_changed.connect(self.changed)
@@ -172,8 +177,9 @@ class MainWindow(QMainWindow):
         QApplication.instance().installEventFilter(self)
 
     def update_footer(self):
-        target = "메모" if self.pages.currentWidget() is self.calendar_page else "캘린더"
-        self.companion_button.setToolTip(f"{target} 창 열기")
+        if self.companion_button:
+            target = "메모" if self.pages.currentWidget() is self.calendar_page else "캘린더"
+            self.companion_button.setToolTip("추가 화면 닫기" if self.companion else f"{target} 화면 열기")
         editing = self.pages.currentWidget() is self.editor
         self.position_label.setVisible(editing)
         self.status.setAlignment((Qt.AlignRight if editing else Qt.AlignLeft) | Qt.AlignVCenter)
@@ -200,6 +206,8 @@ class MainWindow(QMainWindow):
         self.history_index += 1
 
     def eventFilter(self, watched, event):
+        if event.type() == QEvent.Resize and watched is self.root:
+            self.adjust_pages(event.size())
         if event.type() == QEvent.MouseButtonPress and event.button() == Qt.LeftButton:
             page = self.pages.currentWidget()
             point = event.position().toPoint()
@@ -217,7 +225,8 @@ class MainWindow(QMainWindow):
                         self.body_input.setTextCursor(cursor)
         if event.type() in (QEvent.MouseButtonPress, QEvent.MouseButtonRelease, QEvent.MouseButtonDblClick):
             if (event.button() in (Qt.BackButton, Qt.ForwardButton)
-                    and isinstance(watched, QWidget) and watched.window() is self
+                    and isinstance(watched, QWidget)
+                    and (watched is self or watched is self.root or self.root.isAncestorOf(watched))
                     and not QApplication.activeModalWidget() and not QApplication.activePopupWidget()):
                 if event.type() != QEvent.MouseButtonRelease:
                     self.visit_history(-1 if event.button() == Qt.BackButton else 1)
@@ -281,42 +290,18 @@ class MainWindow(QMainWindow):
             row.addWidget(nav)
         row.addStretch()
         row.addWidget(label("노트캘린더", "Brand"))
-        self.companion_button = button("", "openCompanion", "CompanionButton")
-        self.companion_button.setAccessibleName("추가 창 열기")
-        self.companion_button.setIcon(companion_icon())
-        self.companion_button.setIconSize(QSize(29, 29))
-        self.companion_button.setFixedSize(34, 34)
-        self.companion_button.clicked.connect(self.open_companion)
-        row.addWidget(self.companion_button)
+        self.companion_button = None
+        if self.companion is None:
+            self.companion_button = button("", "openCompanion", "CompanionButton")
+            self.companion_button.setAccessibleName("추가 창 열기")
+            self.companion_button.setIcon(companion_icon())
+            self.companion_button.setIconSize(QSize(29, 29))
+            self.companion_button.setFixedSize(34, 34)
+            self.companion_button.clicked.connect(self.open_companion)
+            row.addWidget(self.companion_button)
         self.notes_button.clicked.connect(self.show_library)
         self.calendar_button.clicked.connect(self.show_calendar)
         return bar
-
-    def open_companion(self):
-        if not self.flush_editor():
-            return
-        notes = self.pages.currentWidget() is self.calendar_page
-        other = self.companion
-        if other is None:
-            try:
-                other = MainWindow(self.db_path)
-            except (OSError, sqlite3.Error) as error:
-                self.status.setText(f"추가 창 열기 실패 · {error}")
-                return
-            other.setScreen(self.screen())
-            other.setAttribute(Qt.WA_DeleteOnClose)
-            self.extra_windows.add(other)
-            self.companion, other.companion = other, self
-            if not notes:
-                other.show_calendar()
-            other.show()
-            place_beside(self, other)
-        elif notes:
-            if other.pages.currentWidget() not in (other.library, other.editor):
-                other.show_library()
-        elif other.pages.currentWidget() is not other.calendar_page:
-            other.show_calendar()
-        bring_forward(other)
 
     def publish_events(self):
         other = self.companion
@@ -446,11 +431,10 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.note_list, 1)
         return page
 
-    def resizeEvent(self, event):
-        super().resizeEvent(event)
-        direction = QBoxLayout.TopToBottom if self.width() < 760 else QBoxLayout.LeftToRight
+    def adjust_pages(self, size):
+        direction = QBoxLayout.TopToBottom if size.width() < 760 else QBoxLayout.LeftToRight
         self.library_header.setDirection(direction)
-        compact = self.height() < 540
+        compact = size.height() < 540
         self.calendar_title.setVisible(not compact)
         layout = self.calendar_page.layout()
         layout.setContentsMargins(*((16, 4, 16, 2) if compact else (26, 20, 26, 12)))
@@ -745,8 +729,6 @@ class MainWindow(QMainWindow):
             self.status.setText(f"원본 메모 조회 실패 · {error}")
             return
         target = self.companion or self
-        if target is not self:
-            bring_forward(target)
         if target.editing_note(note["id"]):
             # 같은 메모를 다시 읽으면 아직 자동 저장되지 않은 입력과 실행 취소 이력이 사라진다.
             target.body_input.setFocus()
@@ -777,7 +759,6 @@ class MainWindow(QMainWindow):
 
     def open_editor(self, note):
         if note and self.companion and self.companion.editing_note(note["id"]):
-            bring_forward(self.companion)
             self.companion.body_input.setFocus()
             return False
         if not self.flush_editor():
@@ -977,18 +958,67 @@ class MainWindow(QMainWindow):
             return True
         return False
 
-    def closeEvent(self, event):
-        if not self.flush_editor():
-            choice = QMessageBox.question(self, "저장 실패",
-                "편집 내용을 유지하고 다시 시도하려면 ‘아니요’를 누르세요. 변경을 버리고 종료할까요?",
-                QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
-            if choice != QMessageBox.Yes:
-                event.ignore()
-                return
+    def can_close(self):
+        if self.flush_editor():
+            return True
+        return QMessageBox.question(self, "저장 실패",
+            "편집 내용을 유지하고 다시 시도하려면 ‘아니요’를 누르세요. 변경을 버리고 닫을까요?",
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.No) == QMessageBox.Yes
+
+
+class MainWindow(Workspace):
+    def __init__(self, db_path: Path | None = None):
+        super().__init__(Store(db_path))
+        self.setObjectName("MainWindow")
+        self.setWindowTitle("노트캘린더 3.0")
+        self.resize(880, 660)
+
+    def open_companion(self):
         if self.companion:
-            self.companion.companion = None
-            self.companion = None
-        self.extra_windows.discard(self)
+            if self.companion.can_close():
+                self.remove_companion()
+                if not self.isMaximized() and not self.isFullScreen():
+                    self.resize(self.single_width, self.height())
+            return
+        if not self.flush_editor():
+            return
+        self.single_width = self.width()
+        gap = self.splitter.handleWidth()
+        if not self.isMaximized() and not self.isFullScreen():
+            area = self.screen().availableGeometry()
+            frame = self.frameGeometry()
+            width = min(2 * self.width() + gap, area.width() - frame.width() + self.width())
+            self.resize(max(2 * self.root.minimumWidth() + gap, width), self.height())
+            self.move(max(area.left(), min(self.x(), area.right() + 1 - self.frameGeometry().width())), self.y())
+        other = Workspace(self.store, self)
+        self.companion = other
+        if self.pages.currentWidget() is not self.calendar_page:
+            other.show_calendar()
+        self.splitter.addWidget(other)
+        self.splitter.setSizes([self.width() // 2, self.width() // 2])
+        other.show()
+        self.companion_button.setAccessibleName("추가 화면 닫기")
+        self.companion_button.setIcon(companion_icon(True))
+        self.update_footer()
+
+    def remove_companion(self):
+        other = self.companion
+        other.autosave.stop()
+        QApplication.instance().removeEventFilter(other)
+        other.hide()
+        other.companion = self.companion = None
+        other.deleteLater()
+        self.companion_button.setAccessibleName("추가 창 열기")
+        self.companion_button.setIcon(companion_icon())
+        self.update_footer()
+
+    def closeEvent(self, event):
+        if not self.can_close() or (self.companion and not self.companion.can_close()):
+            event.ignore()
+            return
+        if self.companion:
+            self.remove_companion()
+        self.autosave.stop()
         QApplication.instance().removeEventFilter(self)
         self.store.db.close()
         event.accept()
