@@ -157,6 +157,8 @@ class MainWindow(QMainWindow):
         self.title_input.textChanged.connect(self.changed)
         self.body_input.textChanged.connect(self.changed)
         self.body_input.folds_changed.connect(self.changed)
+        self.body_input.ink.changed.connect(self.changed)
+        self.body_input.zoom_changed.connect(self.update_position)
         self.show_library()
         QApplication.instance().installEventFilter(self)
 
@@ -177,7 +179,7 @@ class MainWindow(QMainWindow):
         cursor.clearSelection()
         cursor.movePosition(QTextCursor.StartOfBlock, QTextCursor.KeepAnchor)
         column = len(cursor.selectedText()) + 1
-        self.position_label.setText(f"{line}줄   {column}열    ·    총 {self.body_length:,}자")
+        self.position_label.setText(f"{line}줄   {column}열    ·    총 {self.body_length:,}자    ·    {self.body_input.zoom}%")
 
     def record_page(self, page, note_id=None):
         entry = (page, self.folder_id, note_id, self.search.text())
@@ -474,7 +476,7 @@ class MainWindow(QMainWindow):
             try:
                 folds = self.store.fold_ranges(row["id"], row["revision"])
                 self.store.save(row["id"], row["revision"], title, row["body"],
-                                folds=folds, rich_body=row["rich_body"])
+                                folds=folds, rich_body=row["rich_body"], ink=row["ink"])
             except sqlite3.Error as error:
                 self.status.setText(f"이름 변경 실패 · {error}")
                 return
@@ -652,17 +654,19 @@ class MainWindow(QMainWindow):
         if not self.flush_editor():
             return False
         try:
+            ink = self.body_input.ink.decode(note["ink"]) if note else None
             ranges = self.store.fold_ranges(note["id"], note["revision"]) if note else []
             if note:
                 self.store.remember(note["id"])
-        except sqlite3.Error as error:
+        except (ValueError, sqlite3.Error) as error:
             self.status.setText(f"메모 열기 실패 · {error}")
             return False
         self.note_id = note["id"] if note else None
         self.revision = note["revision"] if note else None
         self.title_input.setText(note["title"] if note else "")
         self.tools.reset()
-        self.body_input.set_note(note["body"] if note else "", ranges, note["rich_body"] if note else None)
+        self.body_input.set_note(note["body"] if note else "", ranges,
+                                 note["rich_body"] if note else None, ink)
         self.autosave.stop()
         self.dirty = False
         self.delete_button.setEnabled(note is not None)
@@ -681,10 +685,13 @@ class MainWindow(QMainWindow):
 
     def save_editor(self):
         self.autosave.stop()
+        if self.body_input.ink.active is not None:
+            self.autosave.start()
+            return False
         if not self.dirty:
             return True
         title, body = self.title_input.text(), self.body_input.toPlainText()
-        if self.note_id is None and not (title or body):
+        if self.note_id is None and not (title or body or self.body_input.ink.strokes):
             self.dirty = False
             self.status.clear()
             return True
@@ -692,7 +699,7 @@ class MainWindow(QMainWindow):
             self.note_id, self.revision = self.store.save(
                 self.note_id, self.revision, title, body,
                 folds=self.body_input.fold_ranges(), folder_id=self.folder_id,
-                rich_body=self.body_input.toHtml())
+                rich_body=self.body_input.toHtml(), ink=self.body_input.ink.dump())
         except sqlite3.Error as error:
             self.status.setText(f"저장 실패 · {error}")
             return False
@@ -705,6 +712,7 @@ class MainWindow(QMainWindow):
 
     def flush_editor(self):
         if self.pages.currentWidget() is self.editor:
+            self.body_input.ink.finish()
             QGuiApplication.inputMethod().commit()
             if not self.save_editor():
                 self.notes_button.setChecked(True)
@@ -801,7 +809,8 @@ class MainWindow(QMainWindow):
         description = f"폴더 {title}" if kind == "folder" else title
         item.setData(Qt.AccessibleTextRole, f"고정, {description}" if pinned else description)
         if kind == "note":
-            card = library_card(title, row["updated_at"], body=row["body"], pinned=pinned)
+            card = library_card(title, row["updated_at"], body=row["body"] or ("손글씨 메모" if row["ink"] else ""),
+                                pinned=pinned)
             if row["id"] == self.note_id:
                 self.note_list.setCurrentItem(item)
         else:

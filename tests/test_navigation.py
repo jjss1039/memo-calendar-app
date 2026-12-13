@@ -101,7 +101,7 @@ class NavigationTests(unittest.TestCase):
         QTest.keyClick(w.tools.query, Qt.Key_Return)
         self.assertEqual(self.body.textCursor().selectedText(), "자료")
         self.assertFalse(self.body.regions[0].closed)
-        self.assertEqual(w.position_label.text(), "2줄   4열    ·    총 9자")
+        self.assertEqual(w.position_label.text(), "2줄   4열    ·    총 9자    ·    100%")
         QTest.keyClick(w.tools.query, Qt.Key_H, Qt.ControlModifier)
         self.assertTrue(w.tools.replace_row.isVisible())
         w.tools.replacement.setText("문서")
