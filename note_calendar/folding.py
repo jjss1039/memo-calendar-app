@@ -2,9 +2,9 @@
 
 from dataclasses import dataclass
 
-from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QColor, QContextMenuEvent, QPainter, QTextCursor
-from PySide6.QtWidgets import QPlainTextEdit, QToolButton, QWidget
+from PySide6.QtCore import QPoint, Qt, Signal
+from PySide6.QtGui import QColor, QContextMenuEvent, QPainter, QTextCharFormat, QTextCursor
+from PySide6.QtWidgets import QTextEdit, QToolButton, QWidget
 
 
 @dataclass
@@ -18,38 +18,42 @@ class Fold:
 class LineNumbers(QWidget):
     def paintEvent(self, event):
         body = self.parentWidget()
-        block = body.firstVisibleBlock()
+        block = body.cursorForPosition(QPoint(0, 0)).block()
         painter = QPainter(self)
         painter.setFont(body.font())
         painter.setPen(QColor("#748680"))
         height = body.fontMetrics().height()
-        top = body.blockBoundingGeometry(block).translated(body.contentOffset()).top()
-        while block.isValid() and top < self.height():
+        while block.isValid():
+            top = body.line_top(block)
+            if top > self.height():
+                break
             if block.isVisible():
                 painter.drawText(0, round(top), self.width(), height, Qt.AlignRight | Qt.AlignVCenter,
                                  str(block.blockNumber() + 1))
-                top += body.blockBoundingRect(block).height()
             block = block.next()
         painter.end()
 
 
-class MemoBody(QPlainTextEdit):
+class MemoBody(QTextEdit):
     schedule_requested = Signal(str)
     folds_changed = Signal()
     margin = 26
 
     def __init__(self):
         super().__init__()
+        self.setAcceptRichText(False)
         self.regions = []
         self.numbers = LineNumbers(self)
-        self.blockCountChanged.connect(self.update_margin)
+        self.document().blockCountChanged.connect(self.update_margin)
         self.update_margin()
-        self.updateRequest.connect(self.place_buttons)
+        self.verticalScrollBar().valueChanged.connect(self.place_buttons)
+        self.document().documentLayout().documentSizeChanged.connect(self.place_buttons)
+        self.textChanged.connect(self.place_buttons)
         self.textChanged.connect(self.layout_folds)
         self.cursorPositionChanged.connect(self.reveal_cursor)
 
     def update_margin(self):
-        width = self.fontMetrics().horizontalAdvance("9") * max(2, len(str(self.blockCount())))
+        width = self.fontMetrics().horizontalAdvance("9") * max(2, len(str(self.document().blockCount())))
         self.numbers.setFixedWidth(width)
         self.setViewportMargins(self.margin + (0 if self.numbers.isHidden() else width + 3), 0, 0, 0)
         self.place_buttons()
@@ -137,14 +141,21 @@ class MemoBody(QPlainTextEdit):
                 return
         super().keyPressEvent(event)
 
-    def set_note(self, body, ranges):
+    def set_note(self, body, ranges, rich_body=None):
         for region in self.regions:
             region.button.hide()
             region.button.deleteLater()
         self.regions.clear()
-        self.setPlainText(body)
+        # 2.0에서 본문을 다시 편집한 경우 오래된 HTML로 원문을 덮지 않는다.
+        if rich_body:
+            self.setHtml(rich_body)
+        if not rich_body or self.toPlainText() != body:
+            self.clear()
+            self.setCurrentCharFormat(QTextCharFormat())
+            self.setPlainText(body)
+        self.moveCursor(QTextCursor.Start)
         for first, last, closed in ranges:
-            if 0 <= first < last < self.blockCount() and self.can_fold(first, last):
+            if 0 <= first < last < self.document().blockCount() and self.can_fold(first, last):
                 self.add_region(first, last, closed)
         self.layout_folds()
 
@@ -175,12 +186,16 @@ class MemoBody(QPlainTextEdit):
             visible = block.blockNumber() not in hidden
             if visible != block.isVisible():
                 block.setVisible(visible)
-                block.setLineCount(1 if visible else 0)
                 doc.markContentsDirty(block.position(), block.length())
             block = block.next()
-        doc.documentLayout().documentSizeChanged.emit(doc.documentLayout().documentSize())
+        doc.documentLayout().documentSize()
         self.viewport().update()
         self.place_buttons()
+
+    def line_top(self, block):
+        # 실제 줄 높이는 글꼴과 줄 간격에 따라 다르다.
+        rect = self.cursorRect(QTextCursor(block))
+        return rect.center().y() - self.fontMetrics().height() // 2
 
     def place_buttons(self):
         view = self.viewport().geometry()
@@ -189,7 +204,7 @@ class MemoBody(QPlainTextEdit):
         self.numbers.update()
         height = self.fontMetrics().height()
         for region in self.regions:
-            top = round(self.blockBoundingGeometry(region.first.block()).translated(self.contentOffset()).top())
+            top = self.line_top(region.first.block())
             region.button.setGeometry(view.left()-self.margin, view.top()+top, self.margin, height)
             region.button.setVisible(region.first.block().isVisible() and -height < top < view.height())
 

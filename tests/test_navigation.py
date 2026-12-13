@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (
     QLabel, QMessageBox,
     QLineEdit,
     QListWidget,
-    QPlainTextEdit,
+    QTextEdit,
 )
 
 from note_calendar.window import MainWindow
@@ -37,7 +37,7 @@ class NavigationTests(unittest.TestCase):
         self.addCleanup(self.close_window)
         self.notes = self.widget(QListWidget, "noteList")
         self.title = self.widget(QLineEdit, "editorTitle")
-        self.body = self.widget(QPlainTextEdit, "editorBody")
+        self.body = self.widget(QTextEdit, "editorBody")
         self.calendar = self.widget(QCalendarWidget, "monthCalendar")
 
     def close_window(self):

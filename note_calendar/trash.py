@@ -80,8 +80,9 @@ class Trash:
     def _restore_note(self, note):
         # Advance the revision so an editor open before deletion cannot overwrite the restored note.
         note["revision"] += 1
-        self.db.execute("""INSERT INTO notes(id,title,body,created_at,updated_at,revision,pinned)
-            VALUES (:id,:title,:body,:created_at,:updated_at,:revision,:pinned)""", note)
+        note.setdefault("rich_body", None)  # 2.0에서 보관한 메모
+        self.db.execute("""INSERT INTO notes(id,title,body,created_at,updated_at,revision,pinned,rich_body)
+            VALUES (:id,:title,:body,:created_at,:updated_at,:revision,:pinned,:rich_body)""", note)
         self.store.place_note(note["id"], note["folder_id"])
         self.db.executemany("INSERT INTO folds VALUES (?,?,?,?,?)",
                             [(note["id"], note["revision"], *r) for r in note["folds"]])

@@ -211,7 +211,7 @@ QLineEdit#librarySearch {
     selection-color: white;
 }
 QLineEdit#librarySearch:focus { border-color: $focus; }
-QLineEdit[role="EditorTitle"], QPlainTextEdit[role="EditorBody"] {
+QLineEdit[role="EditorTitle"], QTextEdit[role="EditorBody"] {
     background: $surface;
     color: $text;
     selection-background-color: $accent;
@@ -235,10 +235,10 @@ QLineEdit[role="EditorTitle"] {
     font-size: 20px;
     font-weight: bold;
 }
-QPlainTextEdit[role="EditorBody"] {
-    font-size: 16px;
+QTextEdit[role="EditorBody"] {
+    font-size: 12pt;
 }
-QLineEdit[role="EditorTitle"]:focus, QPlainTextEdit[role="EditorBody"]:focus {
+QLineEdit[role="EditorTitle"]:focus, QTextEdit[role="EditorBody"]:focus {
     border-color: $focus;
 }
 QCalendarWidget[role="Calendar"] {

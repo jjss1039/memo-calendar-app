@@ -97,7 +97,7 @@ class MainWindow(QMainWindow):
     def __init__(self, db_path: Path | None = None):
         super().__init__()
         self.setObjectName("MainWindow")
-        self.setWindowTitle("노트캘린더 2.0")
+        self.setWindowTitle("노트캘린더 3.0")
         self.resize(880, 660)
         self.setMinimumSize(450, 420)
         self.store = Store(db_path)
@@ -473,7 +473,8 @@ class MainWindow(QMainWindow):
         if ok:
             try:
                 folds = self.store.fold_ranges(row["id"], row["revision"])
-                self.store.save(row["id"], row["revision"], title, row["body"], folds=folds)
+                self.store.save(row["id"], row["revision"], title, row["body"],
+                                folds=folds, rich_body=row["rich_body"])
             except sqlite3.Error as error:
                 self.status.setText(f"이름 변경 실패 · {error}")
                 return
@@ -661,7 +662,7 @@ class MainWindow(QMainWindow):
         self.revision = note["revision"] if note else None
         self.title_input.setText(note["title"] if note else "")
         self.tools.reset()
-        self.body_input.set_note(note["body"] if note else "", ranges)
+        self.body_input.set_note(note["body"] if note else "", ranges, note["rich_body"] if note else None)
         self.autosave.stop()
         self.dirty = False
         self.delete_button.setEnabled(note is not None)
@@ -690,7 +691,8 @@ class MainWindow(QMainWindow):
         try:
             self.note_id, self.revision = self.store.save(
                 self.note_id, self.revision, title, body,
-                folds=self.body_input.fold_ranges(), folder_id=self.folder_id)
+                folds=self.body_input.fold_ranges(), folder_id=self.folder_id,
+                rich_body=self.body_input.toHtml())
         except sqlite3.Error as error:
             self.status.setText(f"저장 실패 · {error}")
             return False

@@ -57,6 +57,8 @@ class Store:
                 if "completed" not in fields:
                     self.db.execute("""ALTER TABLE events ADD COLUMN completed
                         INTEGER NOT NULL DEFAULT 0 CHECK(completed IN (0,1))""")
+                if not any(r["name"] == "rich_body" for r in self.db.execute("PRAGMA table_info(notes)")):
+                    self.db.execute("ALTER TABLE notes ADD COLUMN rich_body TEXT")
                 self.initialize_folders()
                 for table in ("folders", "notes"):
                     fields = self.db.execute(f"PRAGMA table_info({table})")
@@ -346,20 +348,20 @@ class Store:
             WHERE ?=-1 OR folder_id IS ? ORDER BY updated_at DESC, notes.id DESC""",
             (folder_id, folder_id)).fetchall()
 
-    def save(self, note_id, revision, title, body, *, folds=(), folder_id=None):
+    def save(self, note_id, revision, title, body, *, folds=(), folder_id=None, rich_body=None):
         with self.db:
             if note_id is None:
                 cursor = self.db.execute(
-                    "INSERT INTO notes(title,body) VALUES (?,?)",
-                    (title, body))
+                    "INSERT INTO notes(title,body,rich_body) VALUES (?,?,?)",
+                    (title, body, rich_body))
                 note_id, revision = cursor.lastrowid, 0
                 if folder_id is not None:
                     self.db.execute("INSERT INTO placements VALUES (?,?)", (note_id, folder_id))
                 self._remember(note_id)
             else:
-                cursor = self.db.execute("""UPDATE notes SET title=?, body=?,
+                cursor = self.db.execute("""UPDATE notes SET title=?, body=?, rich_body=?,
                     updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'), revision=revision+1
-                    WHERE id=? AND revision=?""", (title, body, note_id, revision))
+                    WHERE id=? AND revision=?""", (title, body, rich_body, note_id, revision))
                 self.check_revision(cursor)
             self.touch_folder_of(note_id)
             self.db.execute("DELETE FROM folds WHERE note_id=?", (note_id,))
@@ -414,8 +416,8 @@ class Store:
                     ids[folder["id"]] = self.db.execute("""INSERT INTO folders(name,parent_id,updated_at)
                         VALUES (?,?,strftime('%Y-%m-%dT%H:%M:%fZ','now'))""", (name, parent)).lastrowid
                 for note in notes:
-                    key = self.db.execute("INSERT INTO notes(title,body) VALUES (?,?)",
-                                          (note["title"], note["body"])).lastrowid
+                    key = self.db.execute("INSERT INTO notes(title,body,rich_body) VALUES (?,?,?)",
+                                          (note["title"], note["body"], note["rich_body"])).lastrowid
                     self.place_note(key, ids[note["folder_id"]] if folders else destination)
                     self.db.executemany("INSERT INTO folds VALUES (?,1,?,?,?)",
                                         [(key, *region) for region in note["folds"]])
