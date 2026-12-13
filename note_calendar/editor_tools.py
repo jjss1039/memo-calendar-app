@@ -2,10 +2,11 @@
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QKeySequence, QShortcut, QTextCursor, QTextDocument
-from PySide6.QtWidgets import QBoxLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QBoxLayout, QButtonGroup, QHBoxLayout, QLabel, QLineEdit, QPushButton, QVBoxLayout, QWidget
 
 
 from .format_bar import FormatBar, tool_icon
+from .pen_bar import PenBar
 
 
 class EditorTools(QWidget):
@@ -18,12 +19,37 @@ class EditorTools(QWidget):
         layout.setSpacing(4)
         self.top = QBoxLayout(QBoxLayout.LeftToRight)
         layout.addLayout(self.top)
+        self.bars = QHBoxLayout()
         self.formats = FormatBar(body)
-        self.top.addWidget(self.formats, 0, Qt.AlignLeft)
-        top = QHBoxLayout()
+        self.pens = PenBar(body)
+        self.bars.addWidget(self.formats)
+        self.bars.addWidget(self.pens)
+        self.pens.hide()
+        self.modes = QWidget()
+        self.modes.setObjectName("Modes")
+        switches = QHBoxLayout(self.modes)
+        switches.setContentsMargins(0, 0, 0, 0)
+        switches.setSpacing(1)
+        group = QButtonGroup(self.modes)
+        self.text_mode = QPushButton("텍스트", checkable=True, checked=True)
+        self.pen_mode = QPushButton("펜", checkable=True)
+        for mode, name in ((self.text_mode, "텍스트 모드"), (self.pen_mode, "펜 모드")):
+            mode.setAccessibleName(name)
+            mode.setToolTip(name)
+            group.addButton(mode)
+            switches.addWidget(mode)
+        self.pen_mode.toggled.connect(self.switch_mode)
+        self.bars.addWidget(self.modes)
+        self.top.addLayout(self.bars)
+        self.second = QHBoxLayout()
+        self.search_group = QWidget()
+        top = QHBoxLayout(self.search_group)
+        top.setContentsMargins(0, 0, 0, 0)
         top.setSpacing(5)
-        self.top.addLayout(top, 1)
+        self.second.addWidget(self.search_group)
+        self.top.addLayout(self.second, 1)
         self.query = QLineEdit(placeholderText="본문 검색")
+        self.query.setObjectName("bodySearch")
         self.query.setAccessibleName("본문 검색")
         self.query.setMinimumWidth(135)
         self.query.setMaximumWidth(205)
@@ -49,6 +75,7 @@ class EditorTools(QWidget):
         row = QHBoxLayout(self.replace_row)
         row.setContentsMargins(0, 0, 0, 0)
         self.replacement = QLineEdit(placeholderText="바꿀 내용")
+        self.replacement.setObjectName("replaceWith")
         self.replacement.setAccessibleName("바꿀 내용")
         self.replacement.returnPressed.connect(self.replace_one)
         row.addWidget(self.replacement, 1)
@@ -67,16 +94,32 @@ class EditorTools(QWidget):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        direction = QBoxLayout.TopToBottom if self.width() < 710 else QBoxLayout.LeftToRight
-        self.top.setDirection(direction)
+        narrow = self.width() < 530
+        if narrow and self.bars.indexOf(self.modes) >= 0:
+            self.second.insertWidget(0, self.modes)
+        elif not narrow and self.second.indexOf(self.modes) >= 0:
+            self.bars.addWidget(self.modes)
+        self.top.setDirection(QBoxLayout.TopToBottom if self.width() < 805 else QBoxLayout.LeftToRight)
+        self.bars.setAlignment(Qt.AlignLeft)
+
+    def switch_mode(self, enabled):
+        self.body.set_pen_mode(enabled)
+        self.formats.setVisible(not enabled)
+        self.pens.setVisible(enabled)
+        self.search_group.setVisible(not enabled)
+        self.result.setVisible(not enabled and bool(self.result.text()))
+        self.replace_row.setVisible(not enabled and self.toggle.isChecked())
+        self.body.setFocus()
 
     def reset(self):
+        self.text_mode.setChecked(True)
         self.toggle.setChecked(False)
         self.query.clear()
         self.replacement.clear()
         self.feedback("")
 
     def focus_search(self):
+        self.text_mode.setChecked(True)
         selected = self.body.textCursor().selectedText()
         if selected and "\u2029" not in selected:
             self.query.setText(selected)
@@ -97,6 +140,7 @@ class EditorTools(QWidget):
         self.query.setToolTip(message or "Ctrl+F · Enter로 다음 결과 찾기 · 대소문자 구분")
 
     def find(self, backwards=False):
+        self.text_mode.setChecked(True)
         text = self.query.text()
         if not text:
             self.query.setFocus()

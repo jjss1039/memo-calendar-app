@@ -220,7 +220,18 @@ QLineEdit[role="EditorTitle"], QTextEdit[role="EditorBody"] {
     border-radius: 8px;
     padding: 10px 14px;
 }
-QWidget#FormatBar {
+QWidget#Modes QPushButton { padding: 1px 10px; min-width: 25px; min-height: 27px; }
+QWidget#EditorTools QWidget#Modes QPushButton:checked { background: $accent; color: white; border-color: $accent; }
+QWidget#PenBar QToolButton {
+    border: 1px solid transparent;
+    border-radius: 5px;
+    background: transparent;
+}
+QWidget#PenBar QToolButton:hover { background: $hover; border-color: $line; }
+QWidget#PenBar QToolButton:checked { background: $tint; border-color: $focus; }
+QWidget#PenBar QToolButton:disabled { color: $disabled_text; }
+QWidget#PenBar QToolButton::menu-indicator { image: none; }
+QWidget#PenBar, QWidget#FormatBar {
     background: $surface;
     border: 1px solid $line;
     border-radius: 7px;
@@ -261,14 +272,14 @@ QWidget#FormatBar QComboBox QAbstractItemView {
     selection-color: $text;
     min-width: 75px;
 }
-QWidget#EditorTools QLineEdit {
+QLineEdit#bodySearch, QLineEdit#replaceWith {
     min-height: 24px;
     padding: 1px 9px;
     background: $surface;
     border: 1px solid $line;
     border-radius: 6px;
 }
-QWidget#EditorTools QLineEdit:focus { border-color: $focus; }
+QLineEdit#bodySearch:focus, QLineEdit#replaceWith:focus { border-color: $focus; }
 QWidget#EditorTools QPushButton { padding: 1px 9px; min-height: 24px; }
 QWidget#EditorTools QPushButton:checked { background: $tint; color: $accent_dark; border-color: $focus; }
 QLineEdit[role="EditorTitle"] {

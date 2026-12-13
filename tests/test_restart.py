@@ -52,6 +52,35 @@ assert window.close()
 """
         self.relaunch(write, read)
 
+    def test_ink_only_close_and_relaunch(self):
+        write = """
+from PySide6.QtCore import QPointF
+window.create_note()
+window.tools.pen_mode.click()
+ink = window.body_input.ink
+window.tools.pens.tools["marker"].click()
+window.tools.pens.choose("#00a6cb")
+ink.begin(QPointF(30, 60))
+ink.extend(QPointF(260, 60))
+ink.finish()
+window.tools.pens.set_eraser(False)
+ink.begin(QPointF(150, 60))
+ink.finish()
+assert window.close()
+"""
+        read = """
+from PySide6.QtCore import QPointF
+window.open_recent(0)
+ink = window.body_input.ink
+stroke, = ink.strokes
+assert stroke.color.name() == "#00a6cb" and stroke.color.alpha() == 100
+assert stroke.path.contains(QPointF(50, 60 - ink.top(stroke)))
+assert not stroke.path.contains(QPointF(150, 60 - ink.top(stroke)))
+assert window.body_input.zoom == 100
+assert window.close()
+"""
+        self.relaunch(write, read)
+
     def test_close_before_timer_then_relaunch(self):
         write = """
 window.open_editor(None)
