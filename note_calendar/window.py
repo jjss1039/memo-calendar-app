@@ -1032,7 +1032,7 @@ class MainWindow(Workspace):
         super().__init__(Store(db_path))
         self.backups = Backups(self.store)
         self.setObjectName("MainWindow")
-        self.setWindowTitle("노트캘린더 3.0")
+        self.setWindowTitle("노트캘린더")
         self.resize(880, 660)
 
     def open_settings(self):

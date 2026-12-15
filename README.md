@@ -1,4 +1,4 @@
-# 노트캘린더 3.0
+# 노트캘린더
 
 3.0에서는 서식을 적용한 메모 위에 펜과 형광펜으로 필기할 수 있다. [펜 모드 화면](docs/v3-pen.png) · [편집기 화면](docs/v3-editor.png) · [우클릭 서식 도구](docs/v3-menu.png)
 
@@ -91,17 +91,17 @@ Windows 11에서 메모를 카드로 찾아 열고, 메모 속 약속을 일정�
 
 ## Windows 11 배포본 실행
 
-현재 실행 파일은 프로젝트 루트의 `dist\노트캘린더-3.0.exe`다. 기존 앱을 닫고 이 파일을 연다.
+현재 실행 파일은 프로젝트 루트의 `dist\노트캘린더.exe`다. 기존 앱을 닫고 이 파일을 연다.
 
-Windows 11 x64에서 **노트캘린더-3.0.exe**를 더블클릭한다. 다른 PC에 전달할 때는 이 파일 하나만 복사한다. Python·Qt는 실행 파일에 포함되며, 개인 메모와 일정은 각 PC의 사용자 데이터 폴더에 저장된다.
+Windows 11 x64에서 **노트캘린더.exe**를 더블클릭한다. 다른 PC에 전달할 때는 이 파일 하나만 복사한다. Python·Qt는 실행 파일에 포함되며, 개인 메모와 일정은 각 PC의 사용자 데이터 폴더에 저장된다.
 
 ### 단일 exe 다시 만들기
 
-아래 개발용 가상환경을 준비한 뒤 프로젝트 루트에서 실행한다. 결과는 `dist\노트캘린더-3.0.exe`다. 빌드 결과물은 Git 제외 대상이다. [PyInstaller 옵션](https://pyinstaller.org/en/stable/usage.html)
+아래 개발용 가상환경을 준비한 뒤 프로젝트 루트에서 실행한다. 결과는 `dist\노트캘린더.exe`다. 빌드 결과물은 Git 제외 대상이다. [PyInstaller 옵션](https://pyinstaller.org/en/stable/usage.html)
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install -r requirements-build.txt
-.\.venv\Scripts\python.exe -m PyInstaller --onefile --windowed --noupx --name "노트캘린더-3.0" --specpath build --paths . note_calendar\__main__.py
+.\.venv\Scripts\python.exe -m PyInstaller --onefile --windowed --noupx --name "노트캘린더" --specpath build --paths . note_calendar\__main__.py
 ```
 
 ## 개발용 소스 실행
