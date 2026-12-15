@@ -697,6 +697,7 @@ class Workspace(QWidget):
         header.insertWidget(1, self.title_input, 1)
         self.body_input = MemoBody()
         self.body_input.schedule_requested.connect(self.schedule_selection)
+        self.body_input.event_requested.connect(self.open_linked_event)
         self.body_input.setObjectName("editorBody")
         self.body_input.setProperty("role", "EditorBody")
         self.body_input.setAccessibleName("메모 본문")
@@ -724,6 +725,22 @@ class Workspace(QWidget):
         page.installEventFilter(self.agenda)
         layout.addWidget(self.agenda, 1)
         return page
+
+    def open_linked_event(self, event_id):
+        try:
+            day = self.store.linked_event_date(self.note_id, event_id)
+        except sqlite3.Error as error:
+            self.status.setText(f"일정 조회 실패 · {error}")
+            return
+        if not day:
+            self.refresh_links()
+            self.status.setText("일정이 삭제되었거나 메모 연결이 해제되었습니다.")
+            return
+        target = self.companion or self
+        if target.pages.currentWidget() is not target.calendar_page and not target.show_calendar():
+            return
+        target.agenda.reveal_event(QDate.fromString(day, Qt.ISODate), event_id, detail=True)
+        target.agenda.list.setFocus()
 
     def open_event_source(self, event_id):
         try:

@@ -310,9 +310,14 @@ class DayAgenda(QWidget):
         current = self.list.currentItem()
         self.refresh(current.data(Qt.UserRole)["id"] if current else None)
 
-    def reveal_event(self, date, event_id):
-        detail = self.day_detail
+    def reveal_event(self, date, event_id, *, detail=None):
+        if detail is None:
+            detail = self.day_detail
         self.calendar.setSelectedDate(date)
+        # 빈 공간 클릭으로 선택 표시만 해제된 같은 날짜도 다시 강조한다.
+        grid = self.calendar.findChild(QTableView)
+        if not grid.selectedIndexes():
+            grid.setCurrentIndex(grid.currentIndex())
         self.day_detail = detail
         self.refresh(event_id)
         if self.list.currentItem():

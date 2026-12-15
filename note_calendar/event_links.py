@@ -63,6 +63,7 @@ class EventLinks(QObject):
         super().__init__(body)
         self.body = body
         self.spans = {}
+        self.labels = {}
         self.hovered = ()
         self.jumped = None
         self.timer = QTimer(self, singleShot=True, interval=5000)
@@ -77,8 +78,10 @@ class EventLinks(QObject):
     def sync(self, rows, *, reset=False):
         # 캘린더를 수정하더라도 저장 전인 메모의 현재 커서는 그대로 유지한다.
         spans = {}
+        self.labels = {}
         for row in rows:
             key = row["id"]
+            self.labels[key] = f"{row['event_date']}    {row['title']}"
             if not reset and key in self.spans:
                 spans[key] = self.spans[key]
                 continue
@@ -93,6 +96,14 @@ class EventLinks(QObject):
         else:
             self.highlight()
         self.body.viewport().update()
+
+    def at(self, position, point=None):
+        if point is not None:
+            marks = [key for key, rect in self.markers() if rect.contains(point)]
+            if marks:
+                return marks
+        return [key for key, span in self.spans.items()
+                if span.first.position() <= position < span.last.position() and span.text.strip()]
 
     def dump(self):
         return [(key, span.first.position(), span.text) for key, span in self.spans.items()]

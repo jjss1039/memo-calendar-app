@@ -5,10 +5,10 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from PySide6.QtCore import QEvent, QPoint, QTimer, Qt
-from PySide6.QtGui import QMouseEvent, QTextCursor
+from PySide6.QtCore import QDate, QEvent, QPoint, QTimer, Qt
+from PySide6.QtGui import QContextMenuEvent, QMouseEvent, QTextCursor
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QMessageBox
+from PySide6.QtWidgets import QApplication, QMessageBox, QTableView
 
 from note_calendar.window import MainWindow
 
@@ -50,6 +50,100 @@ class EventLinksTests(unittest.TestCase):
         QTimer.singleShot(0, submit)
         self.w.schedule_selection(text)
         return self.w.store.events_on(self.day)[-1]["id"]
+
+    def menu(self, body, where, choose=False):
+        self.app.processEvents()
+        if isinstance(where, int):
+            cursor = body.textCursor()
+            cursor.setPosition(where)
+            where = body.cursorRect(cursor).center()
+        labels = []
+
+        def inspect():
+            menu = self.app.activePopupWidget()
+            for action in menu.actions():
+                labels.append(action.text())
+                if choose and action.text() == "일정으로 이동":
+                    menu.setActiveAction(action)
+                    QTest.keyClick(menu, Qt.Key_Return)
+                    return
+            menu.close()
+
+        QTimer.singleShot(0, inspect)
+        viewport = body.viewport()
+        QApplication.sendEvent(viewport, QContextMenuEvent(
+            QContextMenuEvent.Mouse, where, viewport.mapToGlobal(where)))
+        self.app.processEvents()
+        return labels
+
+    def test_jump_from_text_uses_new_date_and_exact_event_in_single_pane(self):
+        w, b = self.w, self.body
+        w.create_note()
+        b.setPlainText("회의 준비\n회의 준비")
+        key = self.register("회의 준비", 6)
+        self.assertIn("캘린더 일정에 추가", self.menu(b, 1))
+        self.assertNotIn("일정으로 이동", self.menu(b, 1))
+        w.store.save_event("회의", "", "2031-01-02")
+        row, = w.store.events_on(self.day)
+        w.store.save_event("회의", "변경", "2031-01-02", row)
+        b.moveCursor(QTextCursor.Start)
+        b.insertPlainText("앞 ")
+        labels = self.menu(b, 9, choose=True)
+        self.assertIn("일정으로 이동", labels)
+        self.assertNotIn("캘린더 일정에 추가", labels)
+        self.assertIs(w.pages.currentWidget(), w.calendar_page)
+        self.assertEqual(w.agenda.calendar.selectedDate(), QDate(2031, 1, 2))
+        self.assertTrue(w.agenda.day_detail)
+        self.assertEqual(w.agenda.list.currentItem().data(Qt.UserRole)["id"], key)
+        self.assertTrue(w.store.note(w.note_id)["body"].startswith("앞 "))
+        w.visit_history(-1)
+        self.assertIs(w.pages.currentWidget(), w.editor)
+
+    def test_marker_and_selected_text_jump_in_both_split_directions(self):
+        w, b = self.w, self.body
+        w.create_note()
+        b.setPlainText("발표 준비\n자료 확인")
+        key = self.register(b.toPlainText(), 0)
+        w.open_companion()
+        right = w.companion
+        b.selectAll()
+        self.assertIn("일정으로 이동", self.menu(b, 7, choose=True))
+        self.assertIs(w.pages.currentWidget(), w.editor)
+        self.assertTrue(b.textCursor().hasSelection())
+        self.assertIs(right.pages.currentWidget(), right.calendar_page)
+        self.assertEqual(right.agenda.list.currentItem().data(Qt.UserRole)["id"], key)
+        grid = right.agenda.calendar.findChild(QTableView)
+        grid.clearSelection()
+        b.moveCursor(QTextCursor.Start)
+        b.insertPlainText("새 문장 ")
+        self.menu(b, next(b.links.markers())[1].center(), choose=True)
+        self.assertTrue(grid.selectedIndexes())
+        self.assertTrue(b.document().isUndoAvailable())
+        self.assertTrue(b.toPlainText().startswith("새 문장 "))
+        w.companion_button.click()
+        w.show_calendar()
+        w.open_companion()
+        w.open_event_source(key)
+        right = w.companion
+        self.menu(right.body_input, 5, choose=True)
+        self.assertIs(right.pages.currentWidget(), right.editor)
+        self.assertEqual(w.agenda.list.currentItem().data(Qt.UserRole)["id"], key)
+
+    def test_stale_event_and_save_failure_do_not_lose_edit(self):
+        w, b = self.w, self.body
+        w.create_note()
+        b.setPlainText("발표")
+        key = self.register("발표", 0)
+        b.insertPlainText(" 준비")
+        with patch.object(w, "save_editor", return_value=False):
+            w.open_linked_event(key)
+        self.assertIs(w.pages.currentWidget(), w.editor)
+        w.store.delete_event(w.store.events_on(self.day)[0])
+        w.open_linked_event(key)
+        self.assertIs(w.pages.currentWidget(), w.editor)
+        self.assertEqual(b.toPlainText(), "발표 준비")
+        self.assertEqual(b.links.dump(), [])
+        self.assertIn("캘린더 일정에 추가", self.menu(b, 1))
 
     def highlighted(self):
         return [entry.cursor.selection().toPlainText() for entry in self.body.extraSelections()]

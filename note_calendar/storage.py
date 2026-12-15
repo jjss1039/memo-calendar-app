@@ -158,8 +158,13 @@ class Store:
             JOIN notes ON notes.id=events.source_note_id WHERE events.id=?""", (event_id,)).fetchone()
 
     def event_links(self, note_id):
-        return self.db.execute("""SELECT id,source_start,COALESCE(source_text,description) AS source_text
+        return self.db.execute("""SELECT id,event_date,title,source_start,COALESCE(source_text,description) AS source_text
             FROM events WHERE source_note_id=? ORDER BY id""", (note_id,)).fetchall()
+
+    def linked_event_date(self, note_id, event_id):
+        row = self.db.execute("SELECT event_date FROM events WHERE id=? AND source_note_id=?",
+                              (event_id, note_id)).fetchone()
+        return row["event_date"] if row else None
 
     def events_on(self, day):
         return self.db.execute("""SELECT * FROM events WHERE event_date=?

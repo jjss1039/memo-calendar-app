@@ -44,6 +44,7 @@ class LineNumbers(QWidget):
 
 class MemoBody(CanvasEdit):
     schedule_requested = Signal(str)
+    event_requested = Signal(object)
     folds_changed = Signal()
     margin = 26
 
@@ -263,6 +264,10 @@ class MemoBody(CanvasEdit):
         text = cursor.selection().toPlainText()
         point = event.pos() + QPoint(self.horizontalScrollBar().value(), self.verticalScrollBar().value())
         hit = self.document().documentLayout().hitTest(point, Qt.ExactHit)
+        if event.reason() == QContextMenuEvent.Keyboard:
+            linked = self.links.at(cursor.selectionStart())
+        else:
+            linked = self.links.at(hit, event.pos())
         if hit < 0:
             hit = self.cursorForPosition(event.pos()).position()
         inside = cursor.selectionStart() <= hit < cursor.selectionEnd()
@@ -277,11 +282,26 @@ class MemoBody(CanvasEdit):
         menu.addSeparator()
         fold = menu.addAction("접기")
         fold.setEnabled(selected and self.can_fold(*self.selected_lines()))
-        add = menu.addAction("캘린더 일정에 추가")
-        add.setEnabled(selected and bool(text.strip()))
+        jumps = {}
+        add = None
+        if len(linked) == 1:
+            jumps[menu.addAction("일정으로 이동")] = linked[0]
+        elif linked:
+            # 이전 버전에서는 동일한 부분에 여러 일정을 등록할 수 있었다.
+            choices = menu.addMenu("일정으로 이동")
+            for key in linked:
+                caption = self.links.labels[key].replace("&", "&&")
+                jumps[choices.addAction(caption)] = key
+        else:
+            add = menu.addAction("캘린더 일정에 추가")
+            add.setEnabled(selected and bool(text.strip()))
         chosen = menu.exec(event.globalPos())
         menu.deleteLater()
-        if chosen is fold:
+        if chosen is None:
+            return
+        if chosen in jumps:
+            self.event_requested.emit(jumps[chosen])
+        elif chosen is fold:
             self.fold_selection()
         elif chosen is add:
             self.schedule_requested.emit(text)
