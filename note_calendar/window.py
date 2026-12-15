@@ -892,7 +892,7 @@ class Workspace(QWidget):
             self.agenda.refresh()
             other = self.companion
             if other and other.pages.currentWidget() is other.calendar_page:
-                other.agenda.reveal_event(QDate.fromString(dialog.day.text().strip(), Qt.ISODate), dialog.event_id)
+                other.agenda.reveal_event(QDate.fromString(dialog.iso_day(), Qt.ISODate), dialog.event_id)
             self.status.setText(f"{dialog.day.text().strip()} 일정에 추가했습니다.")
             self.refresh_links()
             cursor.clearSelection()

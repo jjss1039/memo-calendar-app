@@ -10,7 +10,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialogButtonBox, QMessageBox, QTableView
 
 from note_calendar.storage import Store
-from note_calendar.agenda import EventDialog
+from note_calendar.agenda import EventDialog, selection_defaults
 from note_calendar.window import MainWindow
 
 
@@ -275,6 +275,33 @@ class CalendarTests(unittest.TestCase):
         self.assertEqual(dates, ["2026-12-31"])
         self.assertFalse(self.agenda.day_detail)
         self.assertEqual(self.agenda.list.currentItem().text(), "2027-01-05    마감    본문")
+
+    def test_selected_month_day_defaults_and_validation(self):
+        for text in ("12월 15일 기말고사", "기말고사 12/15", "12.15\n기말고사"):
+            self.assertEqual(selection_defaults(text, 2026), ("기말고사", QDate(2026, 12, 15)))
+        self.assertEqual(selection_defaults("2/29", 2024), ("", QDate(2024, 2, 29)))
+        self.assertEqual(selection_defaults("오전 3.4 회의 4/5", 2026), ("오전 회의 4/5", QDate(2026, 3, 4)))
+        for text in ("2월 29일", "13/31 회의", "1.234", "2025/12/15", "4월 31일"):
+            self.assertEqual(selection_defaults(text, 2026), (text, QDate()))
+
+    def test_auto_date_dialog_preserves_source_and_allows_override(self):
+        store = self.window.store
+        text = "12월 15일 기말고사\n제출"
+        key, _ = store.save(None, None, "시험", text)
+        year = QDate.currentDate().year()
+        dialog = EventDialog(store, self.day, None, self.window, source_note_id=key,
+                             selection=text, source_start=0)
+        self.assertEqual(dialog.day.text(), f"{year}/12/15")
+        self.assertEqual(dialog.title.text(), "기말고사")
+        dialog.save()
+        row, = store.events_on(f"{year}-12-15")
+        self.assertEqual((row["description"], row["source_text"]), (text, text))
+        dialog = EventDialog(store, self.day, None, self.window, source_note_id=key, selection="1/2")
+        self.assertEqual(dialog.title.text(), "")
+        dialog.title.setText("수정")
+        dialog.day.setText("2031/02/03")
+        dialog.save()
+        self.assertEqual(store.events_on("2031-02-03")[0]["title"], "수정")
 
     def test_selection_context_menu_cancel_save_and_unlink(self):
         self.window.notes_button.click()

@@ -1,5 +1,6 @@
 """선택한 날짜의 일정 목록과 생성·수정 대화상자."""
 
+import re
 import sqlite3
 
 from PySide6.QtCore import QDate, QEvent, Qt, Signal
@@ -46,6 +47,26 @@ class EventCalendar(QCalendarWidget):
         painter.restore()
 
 
+MONTH_DAY = re.compile(
+    r"(?<!\d)(?<!\d[./])(\d{1,2})(?:월[ \t]*(\d{1,2})일|[./](\d{1,2}))(?!\d|[./]\d)"
+)
+
+
+def selection_defaults(text, year):
+    """선택한 원문은 그대로 두고 첫 유효 날짜만 제목 후보에서 뺀다."""
+    day = QDate()
+    for match in MONTH_DAY.finditer(text):
+        candidate = QDate(year, int(match[1]), int(match[2] or match[3]))
+        if candidate.isValid():
+            day = candidate
+            left = text[:match.start()].rstrip(" \t")
+            right = text[match.end():].lstrip(" \t")
+            text = left + " " + right
+            break
+    title = next((line.strip() for line in text.splitlines() if line.strip()), "")
+    return title, day
+
+
 class EventDialog(QDialog):
     def __init__(self, store, day, original, parent, *, source_note_id=None, selection="", source_start=None):
         super().__init__(parent)
@@ -64,6 +85,12 @@ class EventDialog(QDialog):
         self.day.setPlaceholderText("YYYY-MM-DD")
         if source_note_id is None:
             self.day.setText(day.toString(Qt.DateFormat.ISODate))
+        elif selection and not original:
+            title, detected = selection_defaults(selection, QDate.currentDate().year())
+            self.title.setText(title)
+            if detected.isValid():
+                day = detected
+                self.day.setText(day.toString("yyyy/MM/dd"))
         dates = QHBoxLayout()
         dates.addWidget(self.day)
         pick = QPushButton("날짜 선택")
@@ -88,7 +115,6 @@ class EventDialog(QDialog):
             self.title.setText(original["title"])
             self.description.setPlainText(original["description"])
         elif selection:
-            self.title.setText(next(line.strip() for line in selection.splitlines() if line.strip()))
             self.description.setPlainText(selection)
         form.addRow("제목 (필수)", self.title)
         form.addRow("날짜 (필수)", dates)
@@ -119,11 +145,14 @@ class EventDialog(QDialog):
         if chosen.isValid():
             self.set_color(chosen.name())
 
+    def iso_day(self):
+        return self.day.text().strip().replace("/", "-")
+
     def save(self):
         try:
             self.event_id = self.store.save_event(
                 self.title.text(), self.description.toPlainText(),
-                self.day.text().strip(), self.original, source_note_id=self.source_note_id, color=self.color,
+                self.iso_day(), self.original, source_note_id=self.source_note_id, color=self.color,
                 source_start=self.source_start, source_text=self.source_text)
         except (ValueError, sqlite3.Error) as error:
             self.error.setText(str(error))
@@ -338,7 +367,7 @@ class DayAgenda(QWidget):
                else self.calendar.selectedDate())
         dialog = EventDialog(self.store, day, original, self)
         if dialog.exec() == QDialog.Accepted:
-            self.reveal_event(QDate.fromString(dialog.day.text().strip(), Qt.ISODate), dialog.event_id)
+            self.reveal_event(QDate.fromString(dialog.iso_day(), Qt.ISODate), dialog.event_id)
             self.events_changed.emit()
         else:
             self.refresh(original["id"] if original else None)
