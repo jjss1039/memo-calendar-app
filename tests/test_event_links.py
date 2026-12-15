@@ -129,6 +129,29 @@ class EventLinksTests(unittest.TestCase):
         self.assertIs(right.pages.currentWidget(), right.editor)
         self.assertEqual(w.agenda.list.currentItem().data(Qt.UserRole)["id"], key)
 
+    def test_existing_multiple_events_on_one_phrase_offer_each_date(self):
+        w, b = self.w, self.body
+        w.create_note()
+        b.setPlainText("발표")
+        self.register("발표", 0)
+        w.store.save_event("발표 연습", "", "2026-12-14", source_note_id=w.note_id, source_text="발표")
+        w.refresh_links()
+        labels = []
+
+        def inspect():
+            menu = self.app.activePopupWidget()
+            action = menu.actions()[-1]
+            labels.append(action.text())
+            if action.menu():
+                labels.extend(item.text() for item in action.menu().actions())
+            menu.close()
+
+        QTimer.singleShot(0, inspect)
+        where = b.cursorRect(b.document().find("발표")).center() - QPoint(5, 0)
+        QApplication.sendEvent(b.viewport(), QContextMenuEvent(
+            QContextMenuEvent.Mouse, where, b.viewport().mapToGlobal(where)))
+        self.assertEqual(labels, ["일정으로 이동", "2026-12-16    발표", "2026-12-14    발표 연습"])
+
     def test_stale_event_and_save_failure_do_not_lose_edit(self):
         w, b = self.w, self.body
         w.create_note()

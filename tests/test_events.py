@@ -340,22 +340,30 @@ class CalendarTests(unittest.TestCase):
         self.assertEqual(restored["title"], "발표 준비")
         self.assertTrue(bool(self.calendar.marks(QDate(2028, 2, 29))))
 
-    def test_three_underlines_share_one_row_in_creation_order(self):
-        colors = ["#d12649", "#1677bb", "#47a235"]
+    def test_two_and_three_underlines_share_one_row_in_creation_order(self):
+        for count in (2, 3):
+            for width, height in ((48, 24), (110, 32)):
+                with self.subTest(count=count, width=width):
+                    self.check_horizontal_marks(count, width, height)
+
+    def check_horizontal_marks(self, count, width, height):
+        colors = ["#d12649", "#1677bb", "#47a235"][:count]
         self.calendar.colors = {"2026-12-16": colors}
-        for width in (48, 110):
-            image = QImage(width, 32, QImage.Format_RGB32)
-            image.fill(Qt.white)
-            painter = QPainter(image)
-            self.calendar.paintCell(painter, QRect(0, 0, width, 32), self.day)
-            painter.end()
-            rows = [[image.pixelColor(x, y).name() for x in range(width)] for y in range(32)]
-            shared = [line for line in rows if all(color in line for color in colors)]
-            self.assertTrue(shared)
-            for line in shared:
-                positions = [line.index(color) for color in colors]
-                self.assertEqual(positions, sorted(positions))
-                self.assertLess(positions[1] - positions[0], 18)
+        image = QImage(width, height, QImage.Format_RGB32)
+        image.fill(Qt.white)
+        painter = QPainter(image)
+        self.calendar.paintCell(painter, QRect(0, 0, width, height), self.day)
+        painter.end()
+        rows = [[image.pixelColor(x, y).name() for x in range(width)] for y in range(height)]
+        bands = [[y for y, line in enumerate(rows) if color in line] for color in colors]
+        self.assertTrue(bands[0])
+        for band in bands[1:]:
+            self.assertEqual(band, bands[0])
+        line = rows[bands[0][0]]
+        positions = [line.index(color) for color in colors]
+        self.assertEqual(positions, sorted(positions))
+        for left, right in zip(positions, positions[1:]):
+            self.assertLess(right - left, 18)
 
     def test_underline_stays_until_last_event_removed(self):
         store = self.window.store
