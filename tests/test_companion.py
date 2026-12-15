@@ -9,7 +9,7 @@ from unittest.mock import patch
 from PySide6.QtCore import QCoreApplication, QDate, QEvent, QPointF, Qt, QTimer
 from PySide6.QtGui import QContextMenuEvent
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QMessageBox
+from PySide6.QtWidgets import QApplication, QMessageBox, QWidget
 
 from note_calendar.storage import Store
 from note_calendar.window import MainWindow
@@ -46,6 +46,9 @@ class CompanionTests(unittest.TestCase):
         self.assertIs(right.window(), self.left)
         self.assertIs(right.store, self.left.store)
         self.assertIsNone(right.companion_button)
+        for name in ("TopBar", "navNotes", "navCalendar", "navTrash", "Brand", "openCompanion"):
+            self.assertIsNone(right.findChild(QWidget, name))
+        self.assertTrue(right.close_button.isVisible())
         return right
 
     def click_menu(self, listing, caption):
@@ -99,6 +102,21 @@ class CompanionTests(unittest.TestCase):
         self.assertEqual(w.width(), 880)
         self.assertIsNot(self.pair(), right)
 
+    def test_auxiliary_close_and_side_buttons_keep_main_editor(self):
+        w = self.left
+        w.create_note()
+        w.body_input.setPlainText("메모 편집 유지")
+        right = self.pair()
+        for side in (Qt.BackButton, Qt.ForwardButton):
+            QTest.mouseClick(right.calendar_title, side)
+            self.assertIs(right.pages.currentWidget(), right.calendar_page)
+            self.assertIs(w.pages.currentWidget(), w.editor)
+        QTest.mouseClick(right.close_button, Qt.LeftButton)
+        self.app.processEvents()
+        self.assertIsNone(w.companion)
+        self.assertEqual(w.body_input.toPlainText(), "메모 편집 유지")
+        self.assertTrue(w.body_input.isVisible())
+
     def test_calendar_to_notes_pending_ink_and_close_left_first(self):
         w = self.left
         w.show_calendar()
@@ -125,9 +143,9 @@ class CompanionTests(unittest.TestCase):
         with patch.object(right, "save_editor", return_value=False), patch.object(
                 QMessageBox, "question", return_value=QMessageBox.No):
             self.assertFalse(w.close())
-            w.companion_button.click()
+            right.close_button.click()
             self.assertTrue(right.isVisible())
-        w.companion_button.click()
+        right.close_button.click()
         self.assertIsNone(w.companion)
         self.assertEqual(w.store.notes()[0]["body"], "대기 중")
 

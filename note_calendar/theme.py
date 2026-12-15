@@ -105,6 +105,18 @@ QPushButton[role="NavButton"]:checked {
     color: $accent_dark;
     font-weight: bold;
 }
+QPushButton#closeCompanion {
+    background: transparent;
+    color: $secondary;
+    border: 0;
+    border-radius: 0;
+    font-size: 20px;
+    padding: 0;
+}
+QPushButton#closeCompanion:hover, QPushButton#closeCompanion:pressed {
+    color: white;
+    background: #C42B1C;
+}
 QPushButton#openCompanion {
     padding: 0;
     background: transparent;

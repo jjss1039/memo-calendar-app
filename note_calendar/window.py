@@ -100,6 +100,8 @@ class Workspace(QWidget):
     def __init__(self, store, parent=None):
         super().__init__(parent)
         self.companion = parent
+        self.is_auxiliary = parent is not None
+        self.companion_button = None
         self.store = store
         self.setMinimumSize(450, 420)
         self.folder_id = None
@@ -128,7 +130,15 @@ class Workspace(QWidget):
         layout = QVBoxLayout(root)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
-        layout.addWidget(self.build_navigation())
+        if self.is_auxiliary:
+            self.close_button = button("×", "closeCompanion", "CloseButton")
+            self.close_button.setAccessibleName("추가 화면만 닫기")
+            self.close_button.setToolTip("추가 화면만 닫기")
+            self.close_button.setFixedSize(44, 32)
+            self.close_button.clicked.connect(parent.close_companion)
+            layout.addWidget(self.close_button, 0, Qt.AlignRight)
+        else:
+            layout.addWidget(self.build_navigation())
         self.pages = QStackedWidget()
         self.library = self.build_library()
         self.editor = self.build_editor()
@@ -176,7 +186,15 @@ class Workspace(QWidget):
         self.show_library()
         QApplication.instance().installEventFilter(self)
 
+    def update_navigation(self):
+        if self.is_auxiliary:
+            return
+        current = self.pages.currentWidget()
+        active = {self.calendar_page: self.calendar_button, self.trash_page: self.trash_button}
+        active.get(current, self.notes_button).setChecked(True)
+
     def update_footer(self):
+        self.update_navigation()
         if self.companion_button:
             target = "메모" if self.pages.currentWidget() is self.calendar_page else "캘린더"
             self.companion_button.setToolTip("추가 화면 닫기" if self.companion else f"{target} 화면 열기")
@@ -228,7 +246,7 @@ class Workspace(QWidget):
                     and isinstance(watched, QWidget)
                     and (watched is self or watched is self.root or self.root.isAncestorOf(watched))
                     and not QApplication.activeModalWidget() and not QApplication.activePopupWidget()):
-                if event.type() != QEvent.MouseButtonRelease:
+                if not self.is_auxiliary and event.type() != QEvent.MouseButtonRelease:
                     self.visit_history(-1 if event.button() == Qt.BackButton else 1)
                 event.accept()
                 return True
@@ -290,15 +308,13 @@ class Workspace(QWidget):
             row.addWidget(nav)
         row.addStretch()
         row.addWidget(label("노트캘린더", "Brand"))
-        self.companion_button = None
-        if self.companion is None:
-            self.companion_button = button("", "openCompanion", "CompanionButton")
-            self.companion_button.setAccessibleName("추가 창 열기")
-            self.companion_button.setIcon(companion_icon())
-            self.companion_button.setIconSize(QSize(29, 29))
-            self.companion_button.setFixedSize(34, 34)
-            self.companion_button.clicked.connect(self.open_companion)
-            row.addWidget(self.companion_button)
+        self.companion_button = button("", "openCompanion", "CompanionButton")
+        self.companion_button.setAccessibleName("추가 창 열기")
+        self.companion_button.setIcon(companion_icon())
+        self.companion_button.setIconSize(QSize(29, 29))
+        self.companion_button.setFixedSize(34, 34)
+        self.companion_button.clicked.connect(self.open_companion)
+        row.addWidget(self.companion_button)
         self.notes_button.clicked.connect(self.show_library)
         self.calendar_button.clicked.connect(self.show_calendar)
         return bar
@@ -814,7 +830,6 @@ class Workspace(QWidget):
         self.dirty = False
         self.delete_button.setEnabled(note is not None)
         self.pages.setCurrentWidget(self.editor)
-        self.notes_button.setChecked(True)
         self.title_input.setFocus()
         self.status.setText("입력하면 자동 저장됩니다.")
         self.record_page("editor", self.note_id)
@@ -862,7 +877,7 @@ class Workspace(QWidget):
             self.body_input.ink.finish()
             QGuiApplication.inputMethod().commit()
             if not self.save_editor():
-                self.notes_button.setChecked(True)
+                self.update_navigation()
                 return False
         return True
 
@@ -923,7 +938,6 @@ class Workspace(QWidget):
             self.status.setText(f"목록 열기 실패 · {error}")
             return
         self.pages.setCurrentWidget(self.library)
-        self.notes_button.setChecked(True)
         self.status.clear()
         self.note_list.clear()
         self.update_sort_menu()
@@ -983,7 +997,6 @@ class Workspace(QWidget):
             self.status.setText(f"휴지통 열기 실패 · {error}")
             return False
         self.pages.setCurrentWidget(self.trash_page)
-        self.trash_button.setChecked(True)
         self.record_page("trash")
         return True
 
@@ -991,7 +1004,6 @@ class Workspace(QWidget):
         if self.flush_editor():
             self.pages.setCurrentWidget(self.calendar_page)
             self.agenda.show_month()
-            self.calendar_button.setChecked(True)
             self.status.clear()
             self.record_page("calendar")
             return True
@@ -1014,10 +1026,7 @@ class MainWindow(Workspace):
 
     def open_companion(self):
         if self.companion:
-            if self.companion.can_close():
-                self.remove_companion()
-                if not self.isMaximized() and not self.isFullScreen():
-                    self.resize(self.single_width, self.height())
+            self.close_companion()
             return
         if not self.flush_editor():
             return
@@ -1039,6 +1048,12 @@ class MainWindow(Workspace):
         self.companion_button.setAccessibleName("추가 화면 닫기")
         self.companion_button.setIcon(companion_icon(True))
         self.update_footer()
+
+    def close_companion(self):
+        if self.companion and self.companion.can_close():
+            self.remove_companion()
+            if not self.isMaximized() and not self.isFullScreen():
+                self.resize(self.single_width, self.height())
 
     def remove_companion(self):
         other = self.companion
