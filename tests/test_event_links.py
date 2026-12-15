@@ -1,5 +1,7 @@
 """위치 연결은 메모 본문이나 일정의 표시 문구를 바꾸지 않는다."""
 
+from contextlib import closing
+import sqlite3
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -236,10 +238,10 @@ class EventLinksTests(unittest.TestCase):
         note, _ = w.store.save(None, None, "기존", "반복\n회의 자료\n반복\n끝", folds=[(0, 3, True)])
         key, duplicate = [w.store.save_event(t, t, self.day, source_note_id=note)
                           for t in ("회의 자료", "반복")]
-        with w.store.db:
-            w.store.db.execute("ALTER TABLE events DROP COLUMN source_text")
-            w.store.db.execute("ALTER TABLE events DROP COLUMN source_start")
         w.close()
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("ALTER TABLE events DROP COLUMN source_text")
+            db.execute("ALTER TABLE events DROP COLUMN source_start")
         self.start()
         self.w.show_calendar()
         self.w.open_event_source(key)

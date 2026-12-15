@@ -11,6 +11,8 @@ from PySide6.QtWidgets import (
     QPushButton, QSizePolicy, QStackedWidget, QStyle, QVBoxLayout, QWidget,
 )
 
+from .backup import Backups
+from .settings import ERRORS, SettingsDialog, settings_icon
 from .companion import companion_icon
 from .editor_tools import EditorTools
 from .folding import MemoBody
@@ -294,7 +296,7 @@ class Workspace(QWidget):
         bar = QFrame()
         bar.setObjectName("TopBar")
         row = QHBoxLayout(bar)
-        row.setContentsMargins(20, 10, 24, 10)
+        row.setContentsMargins(12, 10, 12, 10)
         row.setSpacing(6)
         group = QButtonGroup(bar)
         self.notes_button = button("메모", "navNotes", "NavButton")
@@ -306,6 +308,14 @@ class Workspace(QWidget):
             nav.setCheckable(True)
             group.addButton(nav)
             row.addWidget(nav)
+        self.settings_button = button("", "navSettings", "SettingsButton")
+        self.settings_button.setIcon(settings_icon())
+        self.settings_button.setIconSize(QSize(21, 21))
+        self.settings_button.setAccessibleName("설정")
+        self.settings_button.setToolTip("설정 · 데이터 관리")
+        self.settings_button.setFixedSize(32, 32)
+        self.settings_button.clicked.connect(self.open_settings)
+        row.addWidget(self.settings_button)
         row.addStretch()
         row.addWidget(label("노트캘린더", "Brand"))
         self.companion_button = button("", "openCompanion", "CompanionButton")
@@ -1020,9 +1030,42 @@ class Workspace(QWidget):
 class MainWindow(Workspace):
     def __init__(self, db_path: Path | None = None):
         super().__init__(Store(db_path))
+        self.backups = Backups(self.store)
         self.setObjectName("MainWindow")
         self.setWindowTitle("노트캘린더 3.0")
         self.resize(880, 660)
+
+    def open_settings(self):
+        if not self.flush_editor() or (self.companion and not self.companion.flush_editor()):
+            QMessageBox.warning(self, "설정", "메모 저장 실패로 데이터 관리를 열 수 없습니다.")
+            return
+        dialog = SettingsDialog(self)
+        dialog.exec()
+        dialog.deleteLater()
+
+    def reload_after_restore(self):
+        # 이전 편집기, 예약된 저장, 복사한 카드, 탐색 기록이 같은 ID의 복원본을 덮지 않게 한다.
+        if self.companion:
+            self.remove_companion()
+            if not self.isMaximized() and not self.isFullScreen():
+                self.resize(self.single_width, self.height())
+        self.autosave.stop()
+        self.pages.setCurrentWidget(self.library)
+        self.note_id = self.revision = self.folder_id = None
+        self.dirty = self.cutting = False
+        self.clipboard_cards.clear()
+        self.history.clear()
+        self.history_index = -1
+        self.set_search("")
+        self.title_input.clear()
+        self.tools.reset()
+        self.body_input.set_note("", [])
+        self.sort_order = self.store.sort_order()
+        self.descending = self.store.sort_descending(self.sort_order)
+        self.agenda.show_month()
+        self.trash_page.listing.clear()
+        self.show_library()
+        self.status.setText("백업 시점의 데이터를 복원했습니다.")
 
     def open_companion(self):
         if self.companion:
@@ -1070,6 +1113,14 @@ class MainWindow(Workspace):
         if not self.can_close() or (self.companion and not self.companion.can_close()):
             event.ignore()
             return
+        try:
+            self.backups.auto()
+        except ERRORS as error:
+            if QMessageBox.question(self, "자동 백업 실패",
+                    f"{error}\n자동 백업 없이 종료할까요?", QMessageBox.Yes | QMessageBox.No,
+                    QMessageBox.No) != QMessageBox.Yes:
+                event.ignore()
+                return
         if self.companion:
             self.remove_companion()
         self.autosave.stop()

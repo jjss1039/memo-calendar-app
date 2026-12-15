@@ -117,12 +117,21 @@ QPushButton#closeCompanion:hover, QPushButton#closeCompanion:pressed {
     color: white;
     background: #C42B1C;
 }
-QPushButton#openCompanion {
+QDialog#Settings {
+    background: $canvas;
+}
+QFrame#DataAction {
+    background: $surface;
+    border: 1px solid $line;
+    border-radius: 10px;
+}
+QPushButton#navSettings, QPushButton#openCompanion {
     padding: 0;
     background: transparent;
     border: 1px solid transparent;
     border-radius: 17px;
 }
+QPushButton#navSettings:hover, QPushButton#navSettings:focus,
 QPushButton#openCompanion:hover, QPushButton#openCompanion:focus {
     background: $tint;
     border-color: $focus;

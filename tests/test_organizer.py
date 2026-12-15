@@ -1,3 +1,5 @@
+from contextlib import closing
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -241,10 +243,11 @@ class OrganizerTests(unittest.TestCase):
         store = self.win.store
         note = store.notes()[0]
         store.save_event("이전 일정", "원문", "2026-12-12", source_note_id=note["id"])
-        with store.db:
-            for table in ("placements", "folders", "recent_notes", "folds"):
-                store.db.execute(f"DROP TABLE {table}")
         self.stop()
+        # 정상 종료 시에는 현재 스키마를 백업한다. 종료 후 구버전 파일을 구성한다.
+        with closing(sqlite3.connect(self.path)) as db, db:
+            for table in ("placements", "folders", "recent_notes", "folds"):
+                db.execute(f"DROP TABLE {table}")
         self.start()
         store = self.win.store
         self.assertEqual(store.notes()[0]["body"], note["body"])
