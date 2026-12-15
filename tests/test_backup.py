@@ -86,9 +86,15 @@ class BackupTests(unittest.TestCase):
         self.assertIsNone(b.restore(self.path, lambda _: False))
         self.assertEqual(len(b.history()), 1)
         with patch.object(b, "_create", side_effect=OSError("디스크 공간 부족")):
-            with self.assertRaises(OSError):
+            with self.assertRaisesRegex(BackupError, "복원 전 백업"):
                 b.restore(self.path, lambda _: True)
         self.assertEqual(fingerprint(s.db), original)
+        # 잘못된 기존 사본을 새 보호 사본으로 돌려주는 상황도 교체 전에 중단한다.
+        with patch.object(b, "_create", return_value=b.history()[0]):
+            with self.assertRaisesRegex(BackupError, "일치하지 않습니다"):
+                b.restore(self.path, lambda _: True)
+        self.assertEqual(fingerprint(s.db), original)
+
         def fail(db, source):
             db.execute("DELETE FROM notes")
             raise sqlite3.OperationalError("복원 중 오류")

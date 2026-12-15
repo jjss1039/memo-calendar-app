@@ -63,6 +63,10 @@ def columns(db, table):
     return [row[1] for row in db.execute(f"PRAGMA table_info({table})")]
 
 
+def structure(db, table):
+    return {(r[1], r[2].upper(), r[5]) for r in db.execute(f"PRAGMA table_info({table})")}
+
+
 def validate(db, live):
     db.execute("PRAGMA trusted_schema=OFF")
     if db.execute("PRAGMA user_version").fetchone()[0] != 5:
@@ -72,8 +76,9 @@ def validate(db, live):
         raise BackupError("지원하지 않는 데이터베이스 구조입니다.")
     if {name for _, name, _ in objects if not name.startswith("sqlite_")} != set(TABLES[:-1]):
         raise BackupError("백업의 필수 테이블이 없거나 다른 형식입니다.")
+    # 버전별 열 배치 차이는 허용하되 필수 열, 타입과 기본 키는 일치해야 한다.
     for table in TABLES:
-        if set(columns(db, table)) != set(columns(live, table)):
+        if structure(db, table) != structure(live, table):
             raise BackupError(f"호환되지 않는 테이블입니다. ({table})")
     check_integrity(db)
     # 외래 키만으로는 자기 자신 또는 하위 폴더를 부모로 둔 순환을 검출할 수 없다.
@@ -102,7 +107,8 @@ def unpack(path, target):
                 item.compress_type != ZIP_STORED or item.flag_bits & 1 for item in archive.infolist()):
             raise BackupError("지원하지 않는 백업 형식입니다.")
         meta = json.loads(archive.read(MANIFEST))
-        if not isinstance(meta, dict) or meta.get("format") != FORMAT or meta.get("version") != VERSION:
+        if (not isinstance(meta, dict) or meta.get("format") != FORMAT
+                or type(meta.get("version")) is not int or meta["version"] != VERSION):
             raise BackupError("노트캘린더 백업 형식 또는 버전이 호환되지 않습니다.")
         created = datetime.fromisoformat(meta["created"])
         if created.tzinfo is None:
@@ -181,7 +187,7 @@ class Backups:
         if path is None:
             self.folder.mkdir(parents=True, exist_ok=True)
             path = self.folder / f"{kind}-{now:%Y%m%d-%H%M%S}-{uuid4().hex[:8]}.ncb"
-        with TemporaryDirectory() as work:
+        with TemporaryDirectory(ignore_cleanup_errors=True) as work:
             snapshot = Path(work) / DATABASE
             # 복원 전에는 본 연결로 쓰기 잠금을 잡고 별도의 읽기 전용 연결로 직전 상태를 복제한다.
             uri = self.store.path.as_uri() + "?mode=ro"
@@ -211,12 +217,12 @@ class Backups:
     @contextmanager
     def verified(self, path):
         """대화상자에 표시한 시점과 실제 적용 시점에 같은 검증본을 사용한다."""
-        with TemporaryDirectory() as work:
+        with TemporaryDirectory(ignore_cleanup_errors=True) as work:
             snapshot = Path(work) / DATABASE
             try:
                 created = unpack(path, snapshot)
                 db = sqlite3.connect(snapshot.as_uri() + "?mode=ro&immutable=1", uri=True)
-            except (BadZipFile, TypeError, KeyError, ValueError, RuntimeError, EOFError) as exc:
+            except (BadZipFile, TypeError, KeyError, ValueError, RuntimeError, EOFError, OverflowError) as exc:
                 raise BackupError("백업 파일이 손상되었거나 올바른 형식이 아닙니다.") from exc
             with closing(db):
                 try:
@@ -232,7 +238,16 @@ class Backups:
             db = self.store.db
             with db:
                 db.execute("BEGIN IMMEDIATE")
-                safety = self._create("before")
+                try:
+                    safety = self._create("before")
+                    if not safety:
+                        raise BackupError("보호 사본이 없습니다.")
+                    # 최종 경로에서 다시 읽어 실제로 복원 가능한 현재 데이터인지 확인한다.
+                    with self.verified(safety.path) as (_, saved):
+                        if fingerprint(saved) != fingerprint(db):
+                            raise BackupError("보호 사본이 현재 데이터와 일치하지 않습니다.")
+                except (OSError, sqlite3.Error, BadZipFile, ValueError, BackupError) as exc:
+                    raise BackupError(f"복원 전 백업을 만들거나 검증하지 못했습니다. {exc}") from exc
                 self._replace_rows(db, source)
                 check_integrity(db)
             return safety
