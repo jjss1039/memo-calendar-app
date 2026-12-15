@@ -11,6 +11,7 @@ venv/
 logs/
 *.tmp
 *.bak
+*.ncb
 *~
 tmp/
 build/

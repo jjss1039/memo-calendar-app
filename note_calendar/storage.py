@@ -16,6 +16,7 @@ class Store:
     def __init__(self, path: Path | None = None):
         if path is None:
             path = Path(os.environ["LOCALAPPDATA"]) / "MemoCalendar" / "memo-calendar.db"
+        self.path = path.resolve()
         path.parent.mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(path, timeout=0.5)
         self.db.row_factory = sqlite3.Row
@@ -86,6 +87,9 @@ class Store:
                     sort_order TEXT NOT NULL CHECK(sort_order IN ('name','modified')))""")
                 self.db.execute("""CREATE TABLE IF NOT EXISTS sort_directions (
                     field TEXT PRIMARY KEY, descending INTEGER NOT NULL CHECK(descending IN (0,1)))""")
+                self.db.execute("""CREATE TABLE IF NOT EXISTS backup_settings (
+                    id INTEGER PRIMARY KEY CHECK(id=1), enabled INTEGER NOT NULL CHECK(enabled IN (0,1)))""")
+                self.db.execute("INSERT OR IGNORE INTO backup_settings VALUES (1,1)")
                 self.trash = Trash(self)
         except Exception:
             self.db.close()
