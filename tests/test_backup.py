@@ -55,6 +55,12 @@ class BackupTests(unittest.TestCase):
         self.assertEqual(s.event_source(1)["id"], key)
         self.assertTrue(self.path.is_file())
 
+    def test_moving_manual_file_does_not_count_as_a_data_change(self):
+        self.backups.manual(self.path)
+        self.path.rename(self.folder / "보관.ncb")
+        self.assertIsNone(self.backups.auto())
+        self.assertEqual(len(self.backups.history()), 1)
+
     def test_only_changed_and_max_ten_across_restart(self):
         b, s = self.backups, self.store
         b.manual(self.path)

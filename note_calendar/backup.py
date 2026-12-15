@@ -162,7 +162,7 @@ class Backups:
         if not self.enabled:
             return None
         history = self.history()
-        if history and history[0].path.is_file() and history[0].fingerprint == fingerprint(self.store.db):
+        if history and history[0].fingerprint == fingerprint(self.store.db):
             self._prune()
             return None
         record = self._create("auto")
