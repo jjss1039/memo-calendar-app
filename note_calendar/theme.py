@@ -327,6 +327,7 @@ QLineEdit[role="EditorTitle"] {
 }
 QTextEdit[role="EditorBody"] {
     font-size: 12pt;
+    padding-left: 12px;
 }
 QToolButton#FoldButton {
     padding: 0;

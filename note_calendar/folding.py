@@ -46,7 +46,6 @@ class MemoBody(CanvasEdit):
     schedule_requested = Signal(str)
     event_requested = Signal(object)
     folds_changed = Signal()
-    margin = 16
 
     def __init__(self):
         super().__init__()
@@ -66,7 +65,8 @@ class MemoBody(CanvasEdit):
     def update_margin(self):
         width = self.fontMetrics().horizontalAdvance("9") * max(2, len(str(self.document().blockCount())))
         self.numbers.setFixedWidth(width)
-        self.setViewportMargins(self.margin + (0 if self.numbers.isHidden() else width + 3), 0, 0, 0)
+        # 접기 버튼은 줄 번호 왼쪽의 기존 여백에 두고 본문 쪽에는 칸을 남기지 않는다.
+        self.setViewportMargins(0 if self.numbers.isHidden() else width + 5, 0, 0, 0)
         # QTextEdit의 기본 레이아웃은 추가한 줄 번호 여백을 즉시 반영하지 않는다.
         self.schedule_layout()
         if self.lineWrapMode() == self.LineWrapMode.WidgetWidth and self.document().textWidth() != self.viewport().width():
@@ -274,13 +274,13 @@ class MemoBody(CanvasEdit):
 
     def place_buttons(self):
         view = self.viewport().geometry()
-        self.numbers.move(view.left() - self.margin - self.numbers.width() - 3, view.top())
+        self.numbers.move(15, view.top())
         self.numbers.setFixedHeight(view.height())
         self.numbers.update()
         height = max(12, round(self.fontMetrics().height() * min(self.scale, 1)))
         for region in self.regions:
             top = self.line_top(region.first.block(), height)
-            region.button.setGeometry(view.left()-self.margin, view.top()+top, self.margin, height)
+            region.button.setGeometry(1, view.top()+top, 14, height)
             region.button.setVisible(region.first.block().isVisible() and -height < top < view.height())
 
     def paintEvent(self, event):

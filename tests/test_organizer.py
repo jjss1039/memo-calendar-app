@@ -261,12 +261,20 @@ class OrganizerTests(unittest.TestCase):
         body.set_note("제목\n내용\n다음", [(0, 1, True)])
         self.app.processEvents()
         numbers = body.numbers.geometry()
-        marker = body.regions[0].button.geometry()
+        marker = body.regions[0].button
         self.assertEqual(numbers.left(), 15)
-        self.assertEqual(marker.left(), numbers.right() + 4)
-        self.assertEqual(marker.width(), 16)
-        self.assertEqual(marker.right() + 1, body.viewport().x())
-        body.toggle(body.regions[0])
+        self.assertLess(marker.geometry().right(), numbers.left())
+        def text_left():
+            return body.viewport().x() + body.cursorRect(QTextCursor(body.document())).x()
+        self.assertEqual(text_left(), numbers.right() + 8)
+        toggle = next(b for b in self.win.tools.findChildren(QPushButton) if b.text() == "줄 번호")
+        toggle.click()
+        self.assertEqual(text_left(), 17)
+        self.assertLess(marker.geometry().right(), text_left())
+        QTest.mouseClick(marker, Qt.LeftButton)
+        self.assertFalse(body.regions[0].closed)
+        toggle.click()
+        self.assertEqual(text_left(), numbers.right() + 8)
         self.assertEqual(body.numbers.geometry(), numbers)
 
     def test_enter_after_fold_preserves_hidden_lines_on_restart(self):
