@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 
-from PySide6.QtCore import QMimeData, QPoint, Qt, Signal
+from PySide6.QtCore import QMimeData, QPoint, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QContextMenuEvent, QPainter, QTextCharFormat, QTextCursor, QTextDocumentFragment
 from PySide6.QtWidgets import QToolButton, QWidget, QWidgetAction
 
@@ -46,7 +46,7 @@ class MemoBody(CanvasEdit):
     schedule_requested = Signal(str)
     event_requested = Signal(object)
     folds_changed = Signal()
-    margin = 26
+    margin = 16
 
     def __init__(self):
         super().__init__()
@@ -61,7 +61,7 @@ class MemoBody(CanvasEdit):
         self.document().documentLayout().documentSizeChanged.connect(self.place_buttons)
         self.textChanged.connect(self.place_buttons)
         self.textChanged.connect(self.layout_folds)
-        self.cursorPositionChanged.connect(self.reveal_cursor)
+        self.cursorPositionChanged.connect(self.check_cursor)
 
     def update_margin(self):
         width = self.fontMetrics().horizontalAdvance("9") * max(2, len(str(self.document().blockCount())))
@@ -122,6 +122,7 @@ class MemoBody(CanvasEdit):
     def add_region(self, first, last, closed):
         doc = self.document()
         button = QToolButton(self)
+        button.setObjectName("FoldButton")
         region = Fold(QTextCursor(doc.findBlockByNumber(first)), QTextCursor(doc.findBlockByNumber(last)),
                       bool(closed), button)
         self.regions.append(region)
@@ -143,6 +144,16 @@ class MemoBody(CanvasEdit):
         self.layout_folds()
         self.folds_changed.emit()
 
+    def check_cursor(self):
+        cursor = self.textCursor()
+        if cursor.block().isVisible():
+            return
+        if cursor.hasSelection():
+            self.reveal_cursor()  # 검색 결과는 스크롤 전에 펼친다.
+        else:
+            # 실행 취소 중 커서가 잠시 숨은 줄을 거쳐 원래 위치로 돌아올 수 있다.
+            QTimer.singleShot(0, self.reveal_cursor)
+
     def reveal_cursor(self):
         block = self.textCursor().block()
         if not block.isVisible():
@@ -152,10 +163,33 @@ class MemoBody(CanvasEdit):
             self.layout_folds()
             self.folds_changed.emit()
 
+    def insert_after_fold(self, cursor, region):
+        last = region.last.block()
+        if last.length() == 1:
+            # 빈 마지막 줄은 시작점과 삽입점이 같다. 중첩 범위의 끝도 고정한다.
+            for other in self.regions:
+                if other.last.block() == last:
+                    other.last.setKeepPositionOnInsert(True)
+        # 편집 시작 위치를 기록해 실행 취소 시 커서도 접힌 제목으로 돌아오게 한다.
+        cursor.beginEditBlock()
+        block_format, char_format = cursor.blockFormat(), cursor.charFormat()
+        cursor.setPosition(last.position() + last.length() - 1)
+        cursor.insertBlock(block_format, char_format)
+        cursor.endEditBlock()
+        self.setTextCursor(cursor)
+        self.ensureCursorVisible()
+
     def keyPressEvent(self, event):
         if self.pen_mode:
             return super().keyPressEvent(event)
         cursor = self.textCursor()
+        if (not cursor.hasSelection() and event.key() in (Qt.Key_Return, Qt.Key_Enter)
+                and event.modifiers() in (Qt.NoModifier, Qt.KeypadModifier)):
+            for region in self.regions:
+                if region.closed and cursor.block() == region.first.block():
+                    self.insert_after_fold(cursor, region)
+                    event.accept()
+                    return
         if not cursor.hasSelection() and event.key() in (Qt.Key_Backspace, Qt.Key_Delete):
             current = cursor.block()
             if event.key() == Qt.Key_Delete and cursor.atBlockEnd():

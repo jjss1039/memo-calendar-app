@@ -255,6 +255,65 @@ class OrganizerTests(unittest.TestCase):
         self.assertEqual(len(store.notes(folder_id=None)), 2)
         self.assertEqual(store.recent_notes(), [])
 
+    def test_compact_fold_margin_keeps_number_column(self):
+        self.win.create_note()
+        body = self.win.body_input
+        body.set_note("제목\n내용\n다음", [(0, 1, True)])
+        self.app.processEvents()
+        numbers = body.numbers.geometry()
+        marker = body.regions[0].button.geometry()
+        self.assertEqual(numbers.left(), 15)
+        self.assertEqual(marker.left(), numbers.right() + 4)
+        self.assertEqual(marker.width(), 16)
+        self.assertEqual(marker.right() + 1, body.viewport().x())
+        body.toggle(body.regions[0])
+        self.assertEqual(body.numbers.geometry(), numbers)
+
+    def test_enter_after_fold_preserves_hidden_lines_on_restart(self):
+        self.win.create_note()
+        body = self.win.body_input
+        body.set_note("접은 줄\n안의 문장🙂\n밖의 줄", [(0, 1, True)])
+        body.moveCursor(QTextCursor.EndOfBlock)
+        QTest.keyClick(body, Qt.Key_Return)
+        self.assertEqual(body.textCursor().blockNumber(), 2)
+        self.assertTrue(body.textCursor().block().isVisible())
+        body.insertPlainText("새 문장")
+        self.stop()
+        self.start()
+        self.win.open_recent(0)
+        body = self.win.body_input
+        self.assertEqual(body.toPlainText(), "접은 줄\n안의 문장🙂\n새 문장\n밖의 줄")
+        self.assertEqual(body.fold_ranges(), [(0, 1, True)])
+
+    def test_keypad_enter_at_nested_fold_end_undo_redo(self):
+        self.win.create_note()
+        body = self.win.body_input
+        ranges = [(0, 2, True), (1, 2, True)]
+        for last in ("끝", ""):
+            original = "제목\n하위 제목\n" + last
+            body.set_note(original, ranges)
+            QTest.keyClick(body, Qt.Key_Enter, Qt.KeypadModifier)
+            self.assertEqual(body.toPlainText(), original + "\n")
+            self.assertEqual(body.fold_ranges(), ranges)
+            body.undo()
+            self.app.processEvents()
+            self.assertEqual(body.toPlainText(), original)
+            self.assertEqual(body.fold_ranges(), ranges)
+            body.redo()
+            self.app.processEvents()
+            self.assertEqual(body.fold_ranges(), ranges)
+            self.assertEqual(body.textCursor().blockNumber(), 3)
+            self.assertTrue(body.textCursor().block().isVisible())
+
+    def test_enter_on_expanded_heading_still_splits_text(self):
+        self.win.create_note()
+        body = self.win.body_input
+        body.set_note("가나\n내용", [(0, 1, False)])
+        body.moveCursor(QTextCursor.NextCharacter)
+        QTest.keyClick(body, Qt.Key_Return)
+        self.assertEqual(body.toPlainText(), "가\n나\n내용")
+        self.assertEqual(body.fold_ranges(), [(0, 2, False)])
+
     def test_nested_fold_and_delete_at_hidden_boundary(self):
         self.win.open_editor(None)
         body = self.win.body_input
