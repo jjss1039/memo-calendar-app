@@ -3,7 +3,7 @@
 import sqlite3
 from pathlib import Path
 
-from PySide6.QtCore import QCollator, QDate, QDateTime, QEvent, QLocale, QSignalBlocker, QSize, Qt, QTimer
+from PySide6.QtCore import QCollator, QDate, QDateTime, QEvent, QLocale, QSettings, QSignalBlocker, QSize, Qt, QTimer
 from PySide6.QtGui import QGuiApplication, QTextCursor
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QBoxLayout, QButtonGroup, QCalendarWidget, QInputDialog, QFrame, QHBoxLayout,
@@ -1033,7 +1033,28 @@ class MainWindow(Workspace):
         self.backups = Backups(self.store)
         self.setObjectName("MainWindow")
         self.setWindowTitle("노트캘린더")
-        self.resize(880, 660)
+        # 기기별 화면 설정은 백업 대상인 메모 DB와 분리한다.
+        path = self.store.path.with_suffix(".window.ini")
+        self.window_settings = QSettings(str(path), QSettings.IniFormat)
+        size = self.window_settings.value("size")
+        if not isinstance(size, QSize) or size.isEmpty():
+            size = QSize(880, 660)
+        else:
+            size = size.boundedTo(self.screen().availableSize())
+        self.resize(size.expandedTo(self.minimumSize()))
+        if self.window_settings.value("maximized", False, type=bool):
+            self.setWindowState(Qt.WindowMaximized)
+
+    def save_window_size(self):
+        size = self.normalGeometry().size()
+        if size.isEmpty():
+            size = self.size()
+        if self.companion:
+            # 오른쪽 패널을 열면서 자동 확장된 폭은 단일 화면에 적용하지 않는다.
+            size.setWidth(self.single_width)
+        self.window_settings.setValue("size", size)
+        self.window_settings.setValue("maximized", self.isMaximized())
+        self.window_settings.sync()
 
     def open_settings(self):
         if not self.flush_editor() or (self.companion and not self.companion.flush_editor()):
@@ -1073,13 +1094,16 @@ class MainWindow(Workspace):
             return
         if not self.flush_editor():
             return
-        self.single_width = self.width()
+        self.single_width = self.normalGeometry().width()
+        self.initial_split_width = None
         gap = self.splitter.handleWidth()
         if not self.isMaximized() and not self.isFullScreen():
             area = self.screen().availableGeometry()
             frame = self.frameGeometry()
-            width = min(2 * self.width() + gap, area.width() - frame.width() + self.width())
+            preferred = self.window_settings.value("splitWidth", 0, type=int)
+            width = min(preferred or 2 * self.width() + gap, area.width() - frame.width() + self.width())
             self.resize(max(2 * self.root.minimumWidth() + gap, width), self.height())
+            self.initial_split_width = self.width()
             self.move(max(area.left(), min(self.x(), area.right() + 1 - self.frameGeometry().width())), self.y())
         other = Workspace(self.store, self)
         self.companion = other
@@ -1099,6 +1123,11 @@ class MainWindow(Workspace):
                 self.resize(self.single_width, self.height())
 
     def remove_companion(self):
+        # 자동 확장 후 사용자가 직접 조절한 폭은 다음 분할 화면에서만 복원한다.
+        width = self.normalGeometry().width()
+        if self.initial_split_width is not None and width != self.initial_split_width:
+            self.window_settings.setValue("splitWidth", width)
+            self.window_settings.sync()
         other = self.companion
         other.autosave.stop()
         QApplication.instance().removeEventFilter(other)
@@ -1121,6 +1150,7 @@ class MainWindow(Workspace):
                     QMessageBox.No) != QMessageBox.Yes:
                 event.ignore()
                 return
+        self.save_window_size()
         if self.companion:
             self.remove_companion()
         self.autosave.stop()

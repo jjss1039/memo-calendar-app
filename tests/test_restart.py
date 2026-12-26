@@ -18,6 +18,30 @@ window.show()
 app.processEvents()
 """
 
+    def test_window_size_after_relaunch(self):
+        self.relaunch("""
+window.resize(723, 533)
+assert window.close()
+""", """
+assert (window.width(), window.height()) == (723, 533), window.size()
+assert not window.isMaximized()
+assert window.close()
+""")
+
+    def test_maximized_window_keeps_normal_size(self):
+        self.relaunch("""
+window.resize(720, 510)
+window.showMaximized()
+app.processEvents()
+assert window.close()
+""", """
+assert window.isMaximized()
+window.showNormal()
+app.processEvents()
+assert (window.width(), window.height()) == (720, 510), window.size()
+assert window.close()
+""")
+
     def test_rich_body_and_fold_after_relaunch(self):
         write = """
 from PySide6.QtCore import Qt

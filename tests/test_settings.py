@@ -5,7 +5,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from PySide6.QtCore import QPointF, Qt, QTimer
+from PySide6.QtCore import QPointF, QRect, Qt, QTimer
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox
 
@@ -33,6 +33,26 @@ class SettingsTests(unittest.TestCase):
     def tearDown(self):
         if self.w.isVisible():
             self.w.close()
+
+    def test_split_size_does_not_replace_single_width_or_trigger_backup(self):
+        self.w.resize(675, 520)
+        self.w.open_companion()
+        self.w.resize(1000, 570)
+        self.assertTrue(self.w.close())
+        self.start()
+        self.assertIsNone(self.w.companion)
+        self.assertEqual((self.w.width(), self.w.height()), (675, 570))
+        with patch.object(self.w, "screen") as screen:
+            screen.return_value.availableGeometry.return_value = QRect(0, 0, 1600, 900)
+            self.w.open_companion()
+            self.assertEqual(self.w.width(), 1000)
+            self.w.close_companion()
+            self.assertEqual(self.w.width(), 675)
+        self.w.resize(710, 525)
+        self.assertTrue(self.w.close())
+        self.start()
+        self.assertEqual((self.w.width(), self.w.height()), (710, 525))
+        self.assertEqual(len(self.w.backups.history()), 1)
 
     def test_manual_settings_and_both_panes_restore(self):
         w = self.w
