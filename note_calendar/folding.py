@@ -4,10 +4,10 @@ from dataclasses import dataclass
 
 from PySide6.QtCore import QMimeData, QPoint, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QContextMenuEvent, QPainter, QTextCharFormat, QTextCursor, QTextDocumentFragment
-from PySide6.QtWidgets import QToolButton, QWidget, QWidgetAction
+from PySide6.QtWidgets import QFrame, QToolButton, QWidget, QWidgetAction
 
 from .canvas import CanvasEdit
-from .event_links import EventLinks
+from .event_links import EventLinks, units
 from .format_bar import FormatBar
 
 
@@ -17,6 +17,12 @@ class Fold:
     last: QTextCursor
     closed: bool
     button: QToolButton
+    end_mark: QFrame
+
+    def dispose(self):
+        for widget in (self.button, self.end_mark):
+            widget.hide()
+            widget.deleteLater()
 
 
 class LineNumbers(QWidget):
@@ -57,6 +63,7 @@ class MemoBody(CanvasEdit):
         self.update_margin()
         self.zoom_changed.connect(self.place_buttons)
         self.verticalScrollBar().valueChanged.connect(self.place_buttons)
+        self.horizontalScrollBar().valueChanged.connect(self.place_buttons)
         self.document().documentLayout().documentSizeChanged.connect(self.place_buttons)
         self.textChanged.connect(self.place_buttons)
         self.textChanged.connect(self.layout_folds)
@@ -66,7 +73,8 @@ class MemoBody(CanvasEdit):
         width = self.fontMetrics().horizontalAdvance("9") * max(2, len(str(self.document().blockCount())))
         self.numbers.setFixedWidth(width)
         # 접기 버튼은 줄 번호 왼쪽의 기존 여백에 두고 본문 쪽에는 칸을 남기지 않는다.
-        self.setViewportMargins(0 if self.numbers.isHidden() else width + 5, 0, 0, 0)
+        # 기존 오른쪽 여백 중 12px는 스크롤바 안쪽에서 끝 표시에 사용한다.
+        self.setViewportMargins(0 if self.numbers.isHidden() else width + 5, 0, 12, 0)
         # QTextEdit의 기본 레이아웃은 추가한 줄 번호 여백을 즉시 반영하지 않는다.
         self.schedule_layout()
         if self.lineWrapMode() == self.LineWrapMode.WidgetWidth and self.document().textWidth() != self.viewport().width():
@@ -123,8 +131,12 @@ class MemoBody(CanvasEdit):
         doc = self.document()
         button = QToolButton(self)
         button.setObjectName("FoldButton")
+        # 본문 밖의 위젯이므로 우측 정렬에서도 여백에 표시할 수 있다.
+        mark = QFrame(self)
+        mark.setObjectName("FoldEnd")
+        mark.setAttribute(Qt.WA_TransparentForMouseEvents)
         region = Fold(QTextCursor(doc.findBlockByNumber(first)), QTextCursor(doc.findBlockByNumber(last)),
-                      bool(closed), button)
+                      bool(closed), button, mark)
         self.regions.append(region)
         button.clicked.connect(lambda: self.toggle(region))
         button.setContextMenuPolicy(Qt.ActionsContextMenu)
@@ -132,8 +144,7 @@ class MemoBody(CanvasEdit):
 
     def remove_fold(self, region):
         self.regions.remove(region)
-        region.button.hide()
-        region.button.deleteLater()
+        region.dispose()
         self.layout_folds(force=True)
         self.folds_changed.emit()
 
@@ -213,8 +224,7 @@ class MemoBody(CanvasEdit):
         self.set_zoom(100)
         self.wheel_delta = 0
         for region in self.regions:
-            region.button.hide()
-            region.button.deleteLater()
+            region.dispose()
         self.regions.clear()
         # 2.0에서 본문을 다시 편집한 경우 오래된 HTML로 원문을 덮지 않는다.
         if rich_body:
@@ -244,8 +254,7 @@ class MemoBody(CanvasEdit):
         for region in self.regions[:]:
             first, last = region.first.blockNumber(), region.last.blockNumber()
             if first >= last or first in starts:
-                region.button.hide()
-                region.button.deleteLater()
+                region.dispose()
                 self.regions.remove(region)
                 continue
             starts.add(first)
@@ -272,6 +281,26 @@ class MemoBody(CanvasEdit):
         rect = self.cursorRect(QTextCursor(block))
         return rect.center().y() - height // 2
 
+    def place_fold_end(self, region, view):
+        mark = region.end_mark
+        first = region.first.block()
+        if not first.isVisible():
+            mark.hide()
+            return
+        block = first if region.closed else region.last.block()
+        # 범위 끝에 빈 줄이나 닫힌 하위 단락이 있으면 마지막으로 보이는 단어를 찾는다.
+        while block.blockNumber() > first.blockNumber() and (not block.isVisible() or not block.text().strip()):
+            block = block.previous()
+        cursor = QTextCursor(block)
+        cursor.setPosition(block.position() + units(block.text().rstrip()))
+        caret = self.cursorRect(cursor).translated(view.topLeft())
+        if not view.contains(caret.bottomRight()):
+            mark.hide()
+            return
+        side = min(10, max(6, round(caret.height() * 0.42)))
+        mark.setGeometry(caret.right() + 3, caret.bottom() - side, side, side)
+        mark.show()
+
     def place_buttons(self):
         view = self.viewport().geometry()
         self.numbers.move(15, view.top())
@@ -282,6 +311,7 @@ class MemoBody(CanvasEdit):
             top = self.line_top(region.first.block(), height)
             region.button.setGeometry(1, view.top()+top, 14, height)
             region.button.setVisible(region.first.block().isVisible() and -height < top < view.height())
+            self.place_fold_end(region, view)
 
     def paintEvent(self, event):
         super().paintEvent(event)

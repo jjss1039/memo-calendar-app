@@ -328,6 +328,7 @@ QLineEdit[role="EditorTitle"] {
 QTextEdit[role="EditorBody"] {
     font-size: 12pt;
     padding-left: 12px;
+    padding-right: 2px;
 }
 QToolButton#FoldButton {
     padding: 0;
@@ -339,6 +340,12 @@ QToolButton#FoldButton {
 }
 QToolButton#FoldButton:hover, QToolButton#FoldButton:focus { background: $tint; }
 QToolButton#FoldButton::menu-indicator { image: none; }
+QFrame#FoldEnd {
+    background: transparent;
+    border: none;
+    border-right: 3px solid $accent_dark;
+    border-bottom: 3px solid $accent_dark;
+}
 QLineEdit[role="EditorTitle"]:focus, QTextEdit[role="EditorBody"]:focus {
     border-color: $focus;
 }

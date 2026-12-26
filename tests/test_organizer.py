@@ -277,6 +277,76 @@ class OrganizerTests(unittest.TestCase):
         self.assertEqual(text_left(), numbers.right() + 8)
         self.assertEqual(body.numbers.geometry(), numbers)
 
+    def test_fold_end_tracks_last_word_without_changing_content(self):
+        self.win.create_note()
+        body = self.win.body_input
+        text = "접은 제목\n내용 마지막🙂   \n  \n밖의 줄"
+        body.set_note(text, [(0, 2, False)])
+        region, = body.regions
+        mark = region.end_mark
+        original_html = body.toHtml()
+
+        def check_end(word):
+            self.app.processEvents()
+            caret = body.cursorRect(body.document().find(word)).translated(body.viewport().pos())
+            self.assertTrue(mark.isVisible())
+            self.assertEqual(mark.x(), caret.right() + 3)
+            self.assertEqual(mark.geometry().bottom(), caret.bottom() - 1)
+
+        check_end("마지막🙂")
+        body.toggle(region)
+        check_end("제목")
+        body.toggle(region)
+        check_end("마지막🙂")
+        self.assertEqual(body.toHtml(), original_html)
+        body.selectAll()
+        self.assertEqual(body.createMimeDataFromSelection().text(), text)
+        self.assertTrue(body.document().find("┘").isNull())
+        body.remove_fold(region)
+        self.assertTrue(mark.isHidden())
+        self.assertEqual(body.toPlainText(), text)
+
+    def test_fold_end_nested_visibility_and_restoration(self):
+        self.win.create_note()
+        body = self.win.body_input
+        body.set_note("제목\n소제목\n안쪽\n마지막\n외부", [(0, 3, False), (1, 2, True)])
+        outer, inner = body.regions
+        self.assertTrue(outer.end_mark.isVisible())
+        self.assertTrue(inner.end_mark.isVisible())
+        body.toggle(outer)
+        self.assertTrue(inner.end_mark.isHidden())
+        self.stop()
+        self.start()
+        self.win.open_recent(0)
+        body = self.win.body_input
+        outer, inner = body.regions
+        self.assertTrue(outer.end_mark.isVisible())
+        self.assertTrue(inner.end_mark.isHidden())
+        body.toggle(outer)
+        self.assertTrue(inner.end_mark.isVisible())
+        self.assertLess(inner.end_mark.y(), outer.end_mark.y())
+
+    def test_fold_end_wrap_scroll_and_zoom(self):
+        self.win.create_note()
+        body = self.win.body_input
+        body.set_note("제목\n" + "긴 문장 " * 32 + "마침\n" + "바깥\n" * 60, [(0, 1, False)])
+        mark = body.regions[0].end_mark
+        cursor = body.document().find("마침")
+        body.setTextCursor(cursor)
+        body.setAlignment(Qt.AlignRight)
+        body.moveCursor(QTextCursor.Start)
+        self.app.processEvents()
+        self.assertTrue(mark.isVisible())
+        self.assertLess(mark.geometry().right(), body.verticalScrollBar().mapTo(body, QPoint()).x())
+        body.set_zoom(150)
+        self.app.processEvents()
+        self.assertTrue(mark.isHidden())
+        body.horizontalScrollBar().setValue(body.horizontalScrollBar().maximum())
+        self.assertTrue(mark.isVisible())
+        self.assertEqual(mark.x(), body.viewport().x() + body.cursorRect(cursor).right() + 3)
+        body.verticalScrollBar().setValue(body.verticalScrollBar().maximum())
+        self.assertTrue(mark.isHidden())
+
     def test_enter_after_fold_preserves_hidden_lines_on_restart(self):
         self.win.create_note()
         body = self.win.body_input
